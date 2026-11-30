@@ -12,6 +12,17 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- **Branch `family/v-telescoper`**, from `family/v` at `e99f490`: the
+  Telescoper design (`docs/design-telescoper.md`) and its proofs
+  (`docs/proofs-telescoper.md`), with the first check's probe below. The
+  agent code is unchanged.
+- `tools/map_probe.py` and `tools/probe_stats.py`: a probe of whether RSSM-1's
+  state already holds the out-of-view map RSSM-2 remembers, for the
+  Telescoper's first proof check. `collect` (box, JAX) records both states and
+  the seen map on the fixed worlds; `analyze` (numpy) fits the same probe on
+  each, held out by episode, and applies a decision rule fixed in advance.
+  Numpy tests in `tools/test_probe_stats.py` and `tools/test_map_probe.py`;
+  `collect` has not run yet.
 - **The goal-manager family, re-added on top of the plain `main`** from the
   pre-split code (`49a6bc3`). Config keys, module and parameter names, RNG
   order and loss order are the pre-split ones, so old checkpoints load and the

@@ -1,5 +1,12 @@
 # DreamerV3 on Craftax: the goal-manager family (`family/v`)
 
+> **This is `family/v-telescoper`:** `family/v` plus the Telescoper, a stack of
+> identical levels built on v1.2's architecture. Design:
+> [`docs/design-telescoper.md`](docs/design-telescoper.md); proofs:
+> [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md). Only the first
+> proof check's probe is in code so far (`tools/map_probe.py`); the agent code
+> is `family/v`'s unchanged.
+
 A two-level agent on top of [DreamerV3][upstream] for symbolic
 [Craftax][craftax]: a **manager** picks a goal, the **actor** pursues it, and
 both are trained in imagination like the rest of Dreamer. This branch holds
@@ -135,6 +142,7 @@ version.
 ```bash
 python -m pytest dreamerv3/
 python -m pytest embodied/tests/test_replay.py -k save_skip
+python -m pytest tools/test_probe_stats.py tools/test_map_probe.py   # numpy only
 ```
 
 - `test_craftax_goals`, `test_craftax_map`, `test_craftax_potential`,
@@ -228,6 +236,12 @@ What they say:
 - `embodied/envs/craftax.py`: the adapter with `mapmodel`, `valid_obs`,
   `goals_obs`/`goals_survival` and `survival` options.
 - `docs/`: design notes, ablations, audit, results, curves.
+- `tools/map_probe.py` (with `tools/probe_stats.py`): does RSSM-1's state
+  already hold the out-of-view map that RSSM-2 remembers? `collect` plays a
+  checkpoint on the fixed worlds and records both states and the seen map
+  (box, JAX); `analyze` fits the same probe on each and prints a verdict under
+  a rule fixed in advance (numpy). The proof and the rule are in
+  [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md).
 
 History up to the split: `CHANGELOG.md` at tag `archive/full-2026-11-08`;
 this branch's changes: [`CHANGELOG.md`](CHANGELOG.md).
