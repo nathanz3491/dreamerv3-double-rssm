@@ -1,20 +1,25 @@
 # Design — Telescoper
 
-*A stack of identical levels. Each level has a world model that ticks 8× slower
+*A stack of identical levels. Each level has a world model that ticks 4× slower
 than the one below and an actor-critic that hands a goal down. Add a level by
 copying the block.*
 
-The name is for the way the timescales nest, 1, 8, 64 and 512 steps, like the
+The name is for the way the timescales nest, 1, 4, 16 and 64 steps, like the
 sections of a telescope. One level is a **Telescoper block**.
 
-Draft 1 · 2026-11-30 · Branch `family/v-telescoper` (from `family/v`: the
+Draft 2 · 2026-11-30 · Branch `family/v-telescoper` (from `family/v`: the
 architecture underneath is v1.2's) · Builds on
 [`design-manager.md`](design-manager.md), [`design-v2.md`](design-v2.md) and
 the workspace's `docs/design-map-model.md`
 
-**Status: design only.** Levels 1–2 exist in code (`family/v`, `family/next`);
-nothing above level 2 does. The first check's proof is written and waits for
-the box (§11). Not for public posts.
+Draft 2 settles the clock ratio (r = 4) and the dream length (72 steps, with
+the upper world models ticking inside the dream; §3).
+
+**Status: design, plus one piece of code.** Levels 1–2 exist in code
+(`family/v`, `family/next`); nothing above level 2 does. The 72-step dreams for
+level 2 are in code behind `agent.mapmodel.imag_tick` (§3), not yet run. The
+first check's proof is written and waits for the box (§11). Not for public
+posts.
 
 ---
 
@@ -51,14 +56,18 @@ Shared across all levels: the critic torso and its **game head** (§6).
 
 ## 3. Clocks
 
-| level | ticks every | goal held for at most |
-|---|---|---|
-| 1 | 1 step | — (acts every step) |
-| 2 | 8 steps | 32 steps (v1.2 `hold 32`) |
-| 3 | 64 steps | 256 steps |
-| 4 | 512 steps | 2048 steps |
+| level | ticks every | goal it sets is held for at most | ticks in one 72-step dream |
+|---|---|---|---|
+| 1 | 1 step | — (acts every step) | 72 |
+| 2 | 4 steps | 16 steps | 18 |
+| 3 | 16 steps | 64 steps | 4 or 5 |
+| 4 | 64 steps | 256 steps | 1 or 2 |
 
-The ratio is r = 8, as in v1.2; r = 4 is the fallback (§9.1).
+The ratio is r = 4. v1.2 used 8, but lives are short (about 265 steps, §9.1):
+at r = 8 level 4 would tick every 512 steps, about twice a life. Each hold cap
+is 4 of the level's own ticks, the rule behind v1.2's `hold 32` at r = 8, so
+level 2's cap drops from v1.2's 32 to 16 steps (untested). Every tick divides
+the 64-step replay chunk.
 
 - **Aligned windows.** Windows count from the episode start and close on
   multiples of r^(i-1), so whenever level i ticks, every level below it ticks
@@ -69,6 +78,47 @@ The ratio is r = 8, as in v1.2; r = 4 is the fallback (§9.1).
   No level reads a stale state below it at its own tick.
 - **Between ticks a level is stale by design.** Anything that needs fresh
   information reads RSSM1 directly (§5).
+
+### Dreams are 72 steps
+
+Every actor-critic learns inside imagined rollouts. Stock DreamerV3 dreams 15
+steps, which is shorter than one level-3 tick, so nothing above level 2 could
+change inside a dream and AC2 could never be paid for obeying AC3. The
+Telescoper dreams 72 steps:
+
+- **Why 72.** It is at least 64, so every dream holds at least one level-4 tick
+  and a whole level-3 hold. It is a multiple of 4, so it holds whole level-2
+  windows.
+- **The upper world models tick inside the dream.** RSSM_i keeps running on the
+  dreamed states of RSSM_(i-1) and the dreamed actions, on its own clock, from
+  the carry it had at the start state (the half-filled window included). With
+  dreams this long, holding it at the start state (as v1.2 and v2 do) would
+  freeze level 2 for 18 of its ticks. AC_i and the critic read its state at
+  every imagined step. The rollout that picks the actions and the loss that
+  scores them read the same states; `imag_shift` broke that rule and the policy
+  loss ran away (`configs.yaml`). Gradients stay stopped in both directions
+  (§4).
+- **Fewer starts.** Dreams start from the last 16 steps of each 64-step replay
+  row (`imag_last 16`) instead of from all 64: 256 rollouts × 73 states =
+  18.7k imagined states, 1.14× stock (1024 × 16 = 16.4k). Dreaming 50 steps
+  from all 1024 starts (52k states) never finished a training step on the old
+  48 GB card; 30 steps (31.7k) trained. The 5090 has 32 GB.
+
+| level | what a 72-step dream shows it |
+|---|---|
+| 2 | 18 ticks; every goal AC2 sets for AC1 is reached or runs out inside the dream |
+| 3 | 4–5 ticks; one whole level-3 hold, so AC2 is seen working an AC3 goal to the end |
+| 4 | 1–2 ticks; at most 72 of a level-4 goal's 256 steps; the rest is the critic's guess |
+
+What it costs, in §9.2 and §9.7: dream drift, which nobody has measured for our
+RSSM1, and noisier gradients from fewer starts. The drift check (§11.4) must
+pass before any 72-step run.
+
+In code (this branch, level 2 only): `--agent.imag_length 72
+--agent.imag_last 16 --agent.mapmodel.tick 4 --agent.manager.hold 16
+--agent.mapmodel.imag_tick True`. `imag_tick` threads RSSM-2 through the
+held-goal rollouts of v1.2 and v2 (`_imagine_hold`, `_imagine_learned`);
+`False` reproduces every earlier run.
 
 ## 4. World model RSSM_i (i ≥ 2)
 
@@ -84,7 +134,7 @@ For i = 2 this is v2's label-free RSSM-2 (`mapmodel.target memory`,
 `ahead: [1, 2, 4]`, `back: [1, 2, 4]`), plus input (a). v2 reads only the mean.
 
 **Why the last state as well as the mean.** Under a plain mean, the newest step
-carries 1/8 of the weight at each level, so 1/512 inside RSSM4's input. The
+carries 1/4 of the weight at each level, so 1/64 inside RSSM4's input. The
 last state of a GRU is already a summary of everything before it, so at levels
 3 and up it carries the fresh information the mean dilutes.
 
@@ -94,7 +144,7 @@ maps" to give RSSM3. It can stay as an extra head on level 2 only. On the
 honest runs it is not shown to beat the label-free version (§10).
 
 **Not a direct RSSM1 → RSSM_i link.** It would add no freshness that aligned
-clocks don't already give (§3); it would feed the mean of 64 or 512 RSSM1
+clocks don't already give (§3); it would feed the mean of 16 or 64 RSSM1
 latents, which is more diluted still; and it would make RSSM_i's input grow
 with i. Add it only if the check in §11.3 fails.
 
@@ -181,9 +231,11 @@ the routing is the design, not the shared weights.
 | hold until reached or capped | v1.2 (`hold 32`) | yes |
 | shared critic, Q over all goals, exact gradient | v1.2 (`critic shared`) | yes, at two levels |
 | named goals on v2's RSSM-2 | `family/next` | half (named goals) |
+| RSSM-2 ticking inside 72-step dreams | `agent.mapmodel.imag_tick`, this branch | yes; not yet run |
 
 Level 2 of the block is therefore v2's RSSM-2 and goals with v1.2's manager
-training and hold rule, plus the last-state input. No run has exactly this.
+training and hold rule, plus the last-state input and 72-step dreams. No run
+has exactly this.
 
 ## 8. Changes from v1.2, in one list
 
@@ -193,22 +245,27 @@ training and hold rule, plus the last-state input. No run has exactly this.
 3. Goals: 13 named → learned codes over RSSM1 changes (v2).
 4. AC1 no longer reads RSSM-2 (no map crop). New, untested.
 5. Manager drops the reached flags.
-6. Levels ≥ 3: everything in §3–§6 above level 2. New.
+6. Clock: RSSM-2 ticks every 4 steps instead of 8; goals held at most 16 steps
+   instead of 32.
+7. Dreams: 15 steps from every replay step → 72 steps from the last 16 steps
+   of each replay row, with RSSM-2 ticking inside them (new, §3).
+8. Levels ≥ 3: everything in §3–§6 above level 2. New.
 
 ## 9. Known limits
 
-1. **Lifespan.** Plain runs live about 265 steps (`abl_plain`). RSSM3 at 64
-   steps ticks about 4 times a life, and its "4 ticks ahead" target is 256 steps
-   away; RSSM4 at 512 would rarely tick at all; level 3's hold cap is about a
-   whole life. With r = 4, RSSM3 ticks every 32 steps and RSSM4 every 128. More
-   levels pay off only once agents live longer.
-2. **Imagination is 15 steps.** RSSM3 never ticks inside a rollout, so AC3 learns
-   only at rollout start states, through the critic (§6), never through its own
-   clock. The game and goal-4 values at those horizons are pure bootstrap, and
-   goal 4 is rarely seen reached.
+1. **Lifespan.** Plain runs live about 265 steps (`abl_plain`). At r = 4,
+   RSSM3 ticks about 16 times a life and RSSM4 about 4; RSSM4's "4 ticks ahead"
+   target is 256 steps away and level 4's hold cap is about a whole life. Level
+   4 pays off only once agents live longer.
+2. **Dream drift is unmeasured.** RSSM1 is trained to predict one step ahead,
+   and no scored run of ours has dreamed past 15 steps. Over 72 steps the dream may
+   invent rewards the actors then chase, or miss slow changes (inventory,
+   food, health). RSSM2 and up tick on dreamed latents they were never trained
+   on, so their errors add up the stack, and a "goal reached" check can fire in
+   a dream that would not fire in the game. Check before running: §11.4.
 3. **Memory needs gradients through time.** Backprop runs inside one 64-step
-   replay chunk: 64 steps for RSSM1, 8 ticks for RSSM2, 1 tick for RSSM3, ⅛ for
-   RSSM4. RSSM3 would carry a state but never learn what to keep in it. Fix:
+   replay chunk: 64 steps for RSSM1, 16 ticks for RSSM2, 4 for RSSM3, 1 for
+   RSSM4. RSSM4 would carry a state but never learn what to keep in it. Fix:
    store each level's per-tick input in replay and train RSSM_i on 16–32 of its
    own ticks. The stored inputs go stale as the level below trains; refresh them
    as the replay-context latents are refreshed.
@@ -218,6 +275,11 @@ training and hold rule, plus the last-state input. No run has exactly this.
 6. **Codes have no names.** Nothing stops a code from meaning "time passed" or
    "walked left". Director's goals can be decoded into images; ours are changes
    and cannot be decoded directly.
+7. **Fewer dream starts.** 256 rollouts per batch instead of 1024, and 16
+   starts from one row are close neighbours, so the actor and critic gradients
+   are noisier. The replay value loss also covers only the last 16 steps of each
+   row (it runs where the dreams start). Level 4 still sees at most 72 of a
+   goal's 256 steps; the rest of goal 4's value is bootstrap.
 
 ## 10. Evidence so far
 
@@ -251,19 +313,30 @@ checked on old data) before it goes on the box. Checks, cheapest first:
    with the decision rule fixed in advance. The assumptions that can be checked
    on old data pass; the probe itself waits for the 5090 box
    (`tools/map_probe.py` on this branch).
-2. **Is level 3 reachable at all?** Lifespans of the honest v1.2 and v2 runs
-   from their eval logs. If lives stay near 265 steps, build level 3 with r = 4
-   or not yet.
+2. **Is level 4 reachable at all?** Lifespans of the honest v1.2 and v2 runs
+   from their eval logs. If lives stay near 265 steps, RSSM4 ticks about 4
+   times a life: build it last.
 3. **Does the chain lose information?** Probe whether RSSM-2's state predicts
    what happened in its window (achievements unlocked, floor changes). If not,
    consider the RSSM1 → RSSM_i link.
+4. **Do 72-step dreams stay close to the game?** Not written yet. Start RSSM1
+   from real replay states of an old checkpoint and dream along the actions
+   the agent really took; compare with what happened at 1, 5, 15, 30, 64 and
+   72 steps: reward events (hits and false alarms), decoded inventory, health
+   and food, the distance between the dreamed and the observed latent, and
+   RSSM-2 ticked on dreamed vs real latents (would the same goals count as
+   reached?). Decision rule fixed in advance; minutes of GPU as a side job. Its
+   blind spot: along the agent's own actions it measures accuracy, not how far
+   an actor could exploit the model's errors.
 
 ## 12. Build order
 
 1. Level 2 as the block: v2's RSSM-2 + last-state input, learned codes, v1.2's
-   manager training and hold, no reached flags. Score against `v12_nomask` and
-   `next_nomask` on 60 worlds, at least 2 seeds.
-2. If 1 holds: level 3 at r = 4, with per-level training sequences (§9.3).
+   manager training and hold, no reached flags, r = 4 and 72-step dreams (§3).
+   Score against `v12_nomask` and `next_nomask` on 60 worlds, at least 2
+   seeds. The dreams come in at level 2 because every level above needs them;
+   §11.4 must pass first.
+2. If 1 holds: level 3, with per-level training sequences (§9.3).
 3. Level 4 only once lives are long enough for RSSM4 to tick several times.
 
 ## 13. Prior work
@@ -293,8 +366,10 @@ trained only on targets defined from it.
 
 ## 14. Open questions
 
-- r = 8 or r = 4.
-- Should the hold caps scale by r per level, or be learned?
+- Should the hold caps scale by r per level, or be learned? Level 2 at 16
+  steps instead of v1.2's tested 32 is the first test of the rule.
+- Are 16 starts per replay row enough? More starts fit only if the 5090's
+  memory allows (§3).
 - "Unset" token or the old lower goals when scoring a decision (§6).
 - Should AC_i read RSSM_i's ahead predictions explicitly to filter reachable
   codes?

@@ -1,4 +1,5 @@
-"""RSSM-2's per-step logic: movement deltas, episode resets, train == act.
+"""RSSM-2's per-step logic: movement deltas, episode resets, train == act ==
+dream.
 
 The step function (Agent._map_step) is tested with a stand-in for the GRU, a
 fixed linear map, so every property is exact: what matters here is which
@@ -34,6 +35,16 @@ class _Stub:
   mapmodel = _MapModel()
 
 
+class _DreamStub(_Stub):
+  # Agent._imag_map's helpers: the stand-in latents are already the RSSM-1
+  # features, and the stand-in actions are already RSSM-2's move input.
+  feat2tensor = staticmethod(lambda x: x)
+  _map_moves = staticmethod(lambda a: a)
+
+  def _map_step(self, *args):
+    return agentlib.Agent._map_step(self, *args)
+
+
 def step(carry, feat, move, reset):
   return agentlib.Agent._map_step(_Stub(), carry, feat, move, reset)
 
@@ -64,6 +75,17 @@ def batch(carry, feats, moves, resets):
   _, (outs, closes) = jax.lax.scan(
       body, carry, (swap(feats), swap(moves), swap(resets)))
   return swap(outs), swap(closes)
+
+
+def batch_carries(carry, feats, moves, resets):
+  """The training path, returning RSSM-2's whole carry at every step."""
+  def body(c, xs):
+    c, _, _ = step(c, *xs)
+    return c, c
+  swap = lambda x: jnp.swapaxes(x, 0, 1)
+  _, carries = jax.lax.scan(
+      body, carry, (swap(feats), swap(moves), swap(resets)))
+  return jax.tree.map(swap, carries)
 
 
 def trajectory(B=3, T=40, seed=0, resets_at=((0, 0), (1, 0), (1, 13), (2, 0),
@@ -169,3 +191,22 @@ def test_resumed_chunk_closes_its_first_window_on_time():
                              np.asarray(feats[0, :3].mean(0)), rtol=1e-2)
   # Move sum rescaled from the 3 steps seen to the window's 8.
   np.testing.assert_allclose(np.asarray(inp[0, F:F + M]), 8.0)
+
+
+# --- D: a dream resumes RSSM-2 where the replay left it (mapmodel.imag_tick) ---
+@pytest.mark.parametrize('t', [0, 3, 7, 12])
+def test_dream_along_the_real_steps_equals_the_batch_path(t):
+  # Start from the batch path's carry at step t (mid-window for t = 3, 12) and
+  # feed the real latents and moves as if dreamed: every later state, window
+  # count included, equals the batch path's.
+  T = 30
+  feats, moves, resets = trajectory(B=1, T=T, resets_at=((0, 0),))
+  carries = batch_carries(initial(1), feats, moves, resets)
+  mc = jax.tree.map(lambda x: x[:, t], carries)
+  for k in range(t + 1, T):
+    mc = agentlib.Agent._imag_map(
+        _DreamStub(), mc, feats[:, k], {'action': moves[:, k]})
+    np.testing.assert_allclose(
+        np.asarray(f32(mc['deter2'])), np.asarray(f32(carries['deter2'][:, k])),
+        atol=1e-2)
+    assert float(mc['count'][0, 0]) == float(carries['count'][0, k, 0])

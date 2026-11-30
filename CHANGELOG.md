@@ -14,8 +14,20 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ### Added
 - **Branch `family/v-telescoper`**, from `family/v` at `e99f490`: the
   Telescoper design (`docs/design-telescoper.md`) and its proofs
-  (`docs/proofs-telescoper.md`), with the first check's probe below. The
-  agent code is unchanged.
+  (`docs/proofs-telescoper.md`), with the first check's probe below. Draft 2
+  of the design sets the clock ratio to 4 (levels tick every 1, 4, 16, 64
+  steps) and the dreams to 72 steps.
+- `agent.mapmodel.imag_tick` (default `False`): RSSM-2 keeps ticking inside
+  imagination on the dreamed RSSM-1 latents and actions, from its carry at
+  each start state (half-filled window included), instead of being held at
+  the start state. The actor, the manager and the critic read its state at
+  every imagined step, in the rollout and in the loss alike. For the
+  Telescoper's 72-step dreams (`--agent.imag_length 72 --agent.imag_last 16
+  --agent.mapmodel.tick 4 --agent.manager.hold 16 --agent.mapmodel.imag_tick
+  True`); held-goal managers (v1.2, v2) only. `False` leaves every earlier
+  run's code path as it was. A test in `test_mapmodel_step` checks that a
+  dream fed the real steps reproduces the training path's RSSM-2 states. Not
+  yet run.
 - `tools/map_probe.py` and `tools/probe_stats.py`: a probe of whether RSSM-1's
   state already holds the out-of-view map RSSM-2 remembers, for the
   Telescoper's first proof check. `collect` (box, JAX) records both states and

@@ -276,6 +276,13 @@ class Agent(embodied.jax.Agent):
     # back (the goal head stays imagination-only).
     self._shared = self._use_mgr and self._shared
     self._learned_goals = self._use_mgr and self._learned_goals
+    # Telescoper: RSSM-2 keeps ticking inside imagination (mapmodel.imag_tick).
+    # Only the held-goal rollouts (_imagine_hold, _imagine_learned) thread it.
+    self._imag_tick = bool(config.mapmodel.imag_tick)
+    assert not self._imag_tick or self._shared, (
+        'mapmodel.imag_tick needs a held-goal manager (manager.critic shared)')
+    assert not self._imag_tick or not self._map_imag_shift, (
+        'imag_shift slides a crop of the start state; imag_tick replaces it')
 
     # --- v2: curiosity -----------------------------------------------------
     # Replaces the tech-tree and survival potentials. An ensemble of small
@@ -806,8 +813,25 @@ class Agent(embodied.jax.Agent):
 
   # --- v1.2: goals held until reached, one two-headed critic -----------------
 
+  def _imag_map(self, mc, feat, action):
+    """One imagined step of RSSM-2 (mapmodel.imag_tick).
+
+    The dreamed latent and the action that led to it go in exactly as a real
+    step's would in _map_act; a dream has no episode resets. Returns the new
+    RSSM-2 carry (deter2 plus the window accumulators).
+    """
+    feat1 = sg(self.feat2tensor(feat))
+    move = self._map_moves(action['action'])
+    noreset = jnp.zeros(feat1.shape[:1], bool)
+    mc, _, _ = self._map_step(mc, feat1, move, noreset)
+    return mc
+
+  def _imag_view(self, mc):
+    """RSSM-2's state and the actor's map feature, at one imagined step."""
+    return mc['deter2'], self.mapfeat(mc['deter2'])[0][:, 0]
+
   def _imagine_hold(self, starts, first, frozen, deter2, flags0, goal0, phase0,
-                    H, training):
+                    H, training, mstart=None):
     """Imagination for v1.2: goals are held until reached or `hold` steps.
 
     Each rollout resumes the goal and segment step the agent actually had at
@@ -815,51 +839,74 @@ class Agent(embodied.jax.Agent):
     does (up to hold - 1) and the replay value loss is consistent again. A new
     goal is drawn after the state where the held goal is reached, or when the
     hold runs out -- the same rule _mgr_act applies to real observations.
-    """
-    actor = lambda feat: self.actor2tensor(feat, frozen)
 
-    def mgr(feat, flags, reached):
-      x = self._mgr_input(actor(feat), deter2, flags)
+    RSSM-2 is held at the start state (deter2, frozen) unless mstart, its
+    carry at each start state, is given (mapmodel.imag_tick): then it ticks on
+    the dreamed latents, the actor and the manager read its state at every
+    step, and the per-step (deter2, mapfeat) are returned as the last output
+    for the loss to read the same states. Otherwise that output is None.
+    """
+    tick = mstart is not None
+    mkeys = tuple(mstart) if tick else ()
+
+    def mgr(feat, flags, reached, d2, mf):
+      x = self._mgr_input(self.actor2tensor(feat, mf), d2, flags)
       return self._mgr_dist(x, 1, reached).sample(nj.seed())
 
-    def act(feat, goal, phase):
-      x = jnp.concatenate([actor(feat), self._goalfeat(goal, phase)], -1)
+    def act(feat, goal, phase, mf):
+      x = jnp.concatenate(
+          [self.actor2tensor(feat, mf), self._goalfeat(goal, phase)], -1)
       return sample(self._masked(
           self.pol(x, 1), self._dream_valid(self.feat2tensor(feat), 1)))
 
     def step(carry, _):
       dc = {k: carry[k] for k in ('deter', 'stoch')}
-      action = act(sg(dc), carry['goal'], carry['gphase'])
+      mf = carry['mapf'] if tick else frozen
+      action = act(sg(dc), carry['goal'], carry['gphase'], mf)
       dc, (feat, action) = self.dyn.imagine(
           dc, action, 1, training, single=True)
+      mc, d2 = {}, deter2
+      if tick:
+        mc = self._imag_map({k: carry[k] for k in mkeys}, feat, action)
+        d2, mf = self._imag_view(mc)
+        mc = {**mc, 'mapf': mf}
       reached = self._reached(sg(feat), 1)
       flags = carry['flags'] | reached
       hit = jnp.take_along_axis(reached, carry['goal'][:, None], -1)[:, 0]
       since = carry['gphase'] + 1
       decide = hit | (since >= self._hold)
-      goal = jnp.where(decide, mgr(sg(feat), flags, reached), carry['goal'])
+      goal = jnp.where(
+          decide, mgr(sg(feat), flags, reached, d2, mf), carry['goal'])
       phase = jnp.where(decide, 0, since)
-      carry = {**dc, 'goal': goal, 'gphase': phase, 'flags': flags}
-      return carry, (feat, action, goal, phase, flags, reached)
+      carry = {**dc, **mc, 'goal': goal, 'gphase': phase, 'flags': flags}
+      out = (feat, action, goal, phase, flags, reached)
+      if tick:
+        out += ((d2, mf),)
+      return carry, out
 
     first1 = jax.tree.map(lambda x: x[:, 0], first)
     reached0 = self._reached(sg(first1), 1)
     flags0 = flags0 | reached0
     carry = {**nn.cast(starts), 'goal': goal0, 'gphase': phase0,
              'flags': flags0}
-    _, (feat, action, goals, phases, flags, reached) = nj.scan(
-        step, carry, (), H, axis=1)
+    if tick:
+      carry.update({**mstart, 'mapf': frozen})
+    end, outs = nj.scan(step, carry, (), H, axis=1)
+    feat, action, goals, phases, flags, reached = outs[:6]
     imgfeat = concat([sg(first, skip=self.config.ac_grads), sg(feat)], 1)
     head = lambda x0, xs: jnp.concatenate([x0[:, None], xs], 1)
     goals, phases = head(goal0, goals), head(phase0, phases)
     flags, reached = head(flags0, flags), head(reached0, reached)
+    imgmap = None
+    if tick:
+      imgmap = (head(deter2, outs[6][0]), head(frozen, outs[6][1]))
     last = act(jax.tree.map(lambda x: x[:, -1], imgfeat),
-               goals[:, -1], phases[:, -1])
+               goals[:, -1], phases[:, -1], end['mapf'] if tick else frozen)
     imgact = concat([action, jax.tree.map(lambda x: x[:, None], last)], 1)
-    return imgfeat, imgact, goals, phases, flags, reached
+    return imgfeat, imgact, goals, phases, flags, reached, imgmap
 
   def _imagine_learned(self, starts, first, frozen, deter2, goal0, phase0,
-                       gstart0, H, training):
+                       gstart0, H, training, mstart=None):
     """v2 imagination: learned goals held until the latent moves their way.
 
     Like _imagine_hold, but "reached" and the goal reward come from the
@@ -868,26 +915,35 @@ class Agent(embodied.jax.Agent):
     classified as the goal's code. The goal reward for s_{t-1} -> s_t is
     goal_reward x the change in progress plus reach_bonus on reaching, and is
     computed in the scan because progress is measured from a per-rollout
-    start point that moves whenever the goal changes.
+    start point that moves whenever the goal changes. mstart and the last
+    output work as in _imagine_hold.
     """
-    actor = lambda feat: self.actor2tensor(feat, frozen)
+    tick = mstart is not None
+    mkeys = tuple(mstart) if tick else ()
     N = goal0.shape[0]
     noflags = jnp.zeros((N, self._goals), bool)
 
-    def mgr(feat):
-      x = self._mgr_input(actor(feat), deter2, noflags)
+    def mgr(feat, d2, mf):
+      x = self._mgr_input(self.actor2tensor(feat, mf), d2, noflags)
       return self._mgr_dist(x, 1, noflags).sample(nj.seed())
 
-    def act(feat, goal, phase):
-      x = jnp.concatenate([actor(feat), self._goalfeat(goal, phase)], -1)
+    def act(feat, goal, phase, mf):
+      x = jnp.concatenate(
+          [self.actor2tensor(feat, mf), self._goalfeat(goal, phase)], -1)
       return sample(self._masked(
           self.pol(x, 1), self._dream_valid(self.feat2tensor(feat), 1)))
 
     def step(carry, _):
       dc = {k: carry[k] for k in ('deter', 'stoch')}
-      action = act(sg(dc), carry['goal'], carry['gphase'])
+      mf = carry['mapf'] if tick else frozen
+      action = act(sg(dc), carry['goal'], carry['gphase'], mf)
       dc, (feat, action) = self.dyn.imagine(
           dc, action, 1, training, single=True)
+      mc, d2 = {}, deter2
+      if tick:
+        mc = self._imag_map({k: carry[k] for k in mkeys}, feat, action)
+        d2, mf = self._imag_view(mc)
+        mc = {**mc, 'mapf': mf}
       feat1 = f32(sg(self.feat2tensor(feat)))
       prog, hit = goalcodes.progress(
           self.goalnet, self.goalbook, feat1 - carry['gstart'], carry['goal'],
@@ -896,12 +952,15 @@ class Agent(embodied.jax.Agent):
               + self._reach_bonus * f32(hit))
       since = carry['gphase'] + 1
       decide = hit | (since >= self._hold)
-      goal = jnp.where(decide, mgr(sg(feat)), carry['goal'])
+      goal = jnp.where(decide, mgr(sg(feat), d2, mf), carry['goal'])
       phase = jnp.where(decide, 0, since)
-      carry = {**dc, 'goal': goal, 'gphase': phase,
+      carry = {**dc, **mc, 'goal': goal, 'gphase': phase,
                'gstart': jnp.where(decide[:, None], feat1, carry['gstart']),
                'gprog': jnp.where(decide, 0.0, prog)}
-      return carry, (feat, action, goal, phase, grew, f32(hit))
+      out = (feat, action, goal, phase, grew, f32(hit))
+      if tick:
+        out += ((d2, mf),)
+      return carry, out
 
     gstart0 = f32(sg(gstart0))
     first1 = jax.tree.map(lambda x: x[:, 0], first)
@@ -910,16 +969,21 @@ class Agent(embodied.jax.Agent):
         f32(sg(self.feat2tensor(first1))) - gstart0, goal0, self._code_reach)
     carry = {**nn.cast(starts), 'goal': goal0, 'gphase': phase0,
              'gstart': gstart0, 'gprog': sg(prog0)}
-    _, (feat, action, goals, phases, grew, hits) = nj.scan(
-        step, carry, (), H, axis=1)
+    if tick:
+      carry.update({**mstart, 'mapf': frozen})
+    end, outs = nj.scan(step, carry, (), H, axis=1)
+    feat, action, goals, phases, grew, hits = outs[:6]
     imgfeat = concat([sg(first, skip=self.config.ac_grads), sg(feat)], 1)
     head = lambda x0, xs: jnp.concatenate([x0[:, None], xs], 1)
     goals, phases = head(goal0, goals), head(phase0, phases)
     grew = head(jnp.zeros_like(grew[:, 0]), sg(grew))
+    imgmap = None
+    if tick:
+      imgmap = (head(deter2, outs[6][0]), head(frozen, outs[6][1]))
     last = act(jax.tree.map(lambda x: x[:, -1], imgfeat),
-               goals[:, -1], phases[:, -1])
+               goals[:, -1], phases[:, -1], end['mapf'] if tick else frozen)
     imgact = concat([action, jax.tree.map(lambda x: x[:, None], last)], 1)
-    return imgfeat, imgact, goals, phases, grew, hits
+    return imgfeat, imgact, goals, phases, grew, hits, imgmap
 
   def _curiosity(self, feat, action):
     """(..., F), (...) -> (...): disagreement of the ensemble's predictions."""
@@ -972,15 +1036,20 @@ class Agent(embodied.jax.Agent):
     manager learned from one sampled goal per decision and its advantage
     drowned in that noise. Goal-stream value never enters, so the manager
     cannot pay itself through the bottom actor's bonuses.
+
+    frozen (N, F) and deter2 (N, D2) hold RSSM-2 at the start state; with
+    mapmodel.imag_tick they are per step, (N, T, F) and (N, T, D2).
     """
     T = imgfeat['deter'].shape[1]
     idx = list(range(0, T - 1, 8))
     feat = jax.tree.map(lambda x: x[:, idx], imgfeat)
+    if deter2.ndim == 3:
+      frozen, deter2 = frozen[:, idx], deter2[:, idx]
     base = self.actor2tensor(feat, frozen)                   # (N, I, D)
     I = base.shape[1]
     G = self._goals
-    cinp = self._all_goals_input(
-        base, jnp.repeat(deter2[:, None], I, 1), flags[:, idx])
+    d2all = deter2 if deter2.ndim == 3 else jnp.repeat(deter2[:, None], I, 1)
+    cinp = self._all_goals_input(base, d2all, flags[:, idx])
     voffset, vscale = self.valnorm.stats()
     heads = self.val(cinp, 3)
     q = f32(heads['game'].pred()) * vscale + voffset   # (N, I, G)
@@ -1182,10 +1251,13 @@ class Agent(embodied.jax.Agent):
 
       def mapstep(c, xs):
         c, closed, inp = self._map_step(c, *xs)
-        return c, (c['deter2'], c['count'], closed, inp)
+        out = (c['deter2'], c['count'], closed, inp)
+        if self._imag_tick:
+          out += (c,)       # the whole carry: dreams resume mid-window
+        return c, out
 
-      mc, (deter2_step, count_step, closed, tickin) = nj.scan(
-          mapstep, mc, (feat1, moves, reset), axis=1)
+      mc, mouts = nj.scan(mapstep, mc, (feat1, moves, reset), axis=1)
+      deter2_step, count_step, closed, tickin = mouts[:4]
       map_carry = {**map_carry, **mc}
       map_entries = dict(deter2=deter2_step, count=count_step)
       wclose = f32(closed)                                    # (B, T)
@@ -1284,11 +1356,18 @@ class Agent(embodied.jax.Agent):
     # scan, so a crop that slides step by step cannot be threaded in here --
     # the rollout therefore uses the crop frozen at the imagination start,
     # which needs no future actions to compute.
+    # mapmodel.imag_tick lifts this: the held-goal rollouts thread RSSM-2's
+    # whole carry through their own scans, starting from mstart.
     frozen = None
     if self._use_map and self._map_to_actor:
       start2 = deter2_step[:, -K:].reshape((B * K, -1))
       startfeat, cell0 = self.mapfeat(start2)
       frozen = startfeat[:, 0]
+    mstart = None
+    if self._imag_tick:
+      mstart = jax.tree.map(
+          lambda x: x[:, -K:].reshape((B * K, *x.shape[2:])), mouts[4])
+    imgmap = None
     first = jax.tree.map(
         lambda x: x[:, -K:].reshape((B * K, 1, *x.shape[2:])), repfeat)
     if self._learned_goals:
@@ -1305,8 +1384,10 @@ class Agent(embodied.jax.Agent):
       gstart0 = jnp.take_along_axis(f1, src[..., None], 1).reshape(
           (B * K, -1))
       phase0 = phase0.reshape((B * K,))
-      imgfeat, imgact, goals, phases, grew, hits = self._imagine_learned(
-          starts, first, frozen, start2, goal0, phase0, gstart0, H, training)
+      imgfeat, imgact, goals, phases, grew, hits, imgmap = (
+          self._imagine_learned(
+              starts, first, frozen, start2, goal0, phase0, gstart0, H,
+              training, mstart))
       flags = jnp.zeros((B * K, H + 1, self._goals), bool)
       reached = flags
     elif self._use_mgr:
@@ -1314,8 +1395,10 @@ class Agent(embodied.jax.Agent):
       if self._shared:
         goal0 = obs['goal'][:, -K:].reshape((B * K,))
         phase0 = obs['gphase'][:, -K:].reshape((B * K,))
-        imgfeat, imgact, goals, phases, flags, reached = self._imagine_hold(
-            starts, first, frozen, start2, flags0, goal0, phase0, H, training)
+        imgfeat, imgact, goals, phases, flags, reached, imgmap = (
+            self._imagine_hold(
+                starts, first, frozen, start2, flags0, goal0, phase0, H,
+                training, mstart))
       else:
         imgfeat, imgact, goals, phases, flags, reached = self._imagine_mgr(
             starts, first, frozen, start2, flags0, H, training)
@@ -1337,7 +1420,9 @@ class Agent(embodied.jax.Agent):
     # estimate for good.
     ainp = inp
     if self._use_map and self._map_to_actor:
-      if self._map_imag_shift:
+      if imgmap is not None:
+        imgmapfeat = imgmap[1]      # RSSM-2 ticked through the rollout
+      elif self._map_imag_shift:
         # Stage 5. The map content stays frozen -- imagining teaches you no
         # geography -- but the window slides, so imagining "walk north" finally
         # changes the actor's input and produces a gradient. This makes the
@@ -1354,8 +1439,11 @@ class Agent(embodied.jax.Agent):
     con = self.con(inp, 2).prob(1)
     actor_rew = rew
     if self._shared:
+      # RSSM-2 as the imagined states saw it: held at the start state, or per
+      # step when it ticked through the rollout (mapmodel.imag_tick).
+      imgd2, imgmf = (start2, frozen) if imgmap is None else imgmap
       ainp = jnp.concatenate([ainp, self._goalfeat(goals, phases)], -1)
-      cinp = self._mgr_input(ainp, start2, flags)
+      cinp = self._mgr_input(ainp, imgd2, flags)
       if self._learned_goals:
         event = hits
       else:
@@ -1389,7 +1477,7 @@ class Agent(embodied.jax.Agent):
       metrics['manager/goal_rew'] = grew.mean()
       mloss, mmets = self._mgr_loss_shared(
           imgfeat, goals, phases, flags, reached, imgloss_out['weight'],
-          frozen, start2, imgloss_out['rscale/game'])
+          imgmf, imgd2, imgloss_out['rscale/game'])
       losses['mpolicy'] = mloss.mean(1).reshape((B, K))
       metrics.update(prefix(mmets, 'manager'))
     elif self._use_mgr:

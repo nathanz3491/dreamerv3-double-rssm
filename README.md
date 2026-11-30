@@ -3,9 +3,10 @@
 > **This is `family/v-telescoper`:** `family/v` plus the Telescoper, a stack of
 > identical levels built on v1.2's architecture. Design:
 > [`docs/design-telescoper.md`](docs/design-telescoper.md); proofs:
-> [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md). Only the first
-> proof check's probe is in code so far (`tools/map_probe.py`); the agent code
-> is `family/v`'s unchanged.
+> [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md). In code so far:
+> the first proof check's probe (`tools/map_probe.py`) and 72-step dreams with
+> RSSM-2 ticking inside them (`agent.mapmodel.imag_tick`, off by default; see
+> [Run](#run)). Nothing above level 2 is in code.
 
 A two-level agent on top of [DreamerV3][upstream] for symbolic
 [Craftax][craftax]: a **manager** picks a goal, the **actor** pursues it, and
@@ -108,6 +109,18 @@ V2CUR="$V2 --agent.curiosity.normalize True --agent.curiosity.weight 0.1 --agent
 python dreamerv3/main.py --logdir ~/logdir/v12_nomask $V12_NOMASK
 ```
 
+Telescoper dreams (this branch, not yet run): 72-step dreams from the last 16
+steps of each replay row, RSSM-2 ticking every 4 steps and inside the dreams,
+goals held at most 16 steps. Add to a held-goal manager's flags (`$NORULES`,
+`$MANAGER`, `$V12_NOMASK`); why, in `docs/design-telescoper.md` §3:
+
+```bash
+DREAM72="--agent.imag_length 72 --agent.imag_last 16 --agent.mapmodel.tick 4 --agent.manager.hold 16 --agent.mapmodel.imag_tick True"
+```
+
+`$MAP` (and so `$V12_NOMASK`) sets `--agent.imag_length 15`: put `$DREAM72`
+last so its values win. The drift check (design §11.4) comes before any run.
+
 | run | flags | seeds |
 |---|---|---|
 | `abl_manager`, `abl_manager_s1` | `$MANAGER` | `--seed 0`, `--seed 1` |
@@ -149,7 +162,8 @@ python -m pytest tools/test_probe_stats.py tools/test_map_probe.py   # numpy onl
   `test_craftax_valid`: the env-side features against the game itself (the
   game comparisons need Craftax and are skipped without it).
 - `test_mapmodel_step`: RSSM-2's step (all 43 actions, resets mid-window,
-  the training path equal to the acting path, causality).
+  the training path equal to the acting path, causality, and a dream fed the
+  real steps equal to the training path for `imag_tick`).
 - `test_audit_fixes`: fixed evaluation worlds, the first shaped step, raw
   reward, the goal codebook on empty batches, goal starts at replay
   boundaries, greedy acting.
