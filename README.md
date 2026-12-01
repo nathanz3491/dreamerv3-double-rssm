@@ -1,9 +1,12 @@
 # DreamerV3 on Craftax: the goal-manager family (`family/v`)
 
-> **This is `family/v-telescoper`:** `family/v` plus the Telescoper, a stack of
-> identical levels built on v1.2's architecture. Design:
+> **This is `family/v-telescoper`:** `family/v` plus the Telescoper, a
+> Hieros-style stack of levels built on v1.2's architecture and changed where
+> Hieros's stack failed. Design:
 > [`docs/design-telescoper.md`](docs/design-telescoper.md); proofs:
-> [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md). In code so far:
+> [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md); prior art (Hieros
+> already stacks world models this way):
+> [`docs/prior-art-check.md`](docs/prior-art-check.md). In code so far:
 > the first proof check's probe (`tools/map_probe.py`) and 72-step dreams with
 > RSSM-2 ticking inside them (`agent.mapmodel.imag_tick`, off by default; see
 > [Run](#run)). Nothing above level 2 is in code.

@@ -1,19 +1,25 @@
 # Design — Telescoper
 
-*A stack of identical levels. Each level has a world model that ticks 4× slower
-than the one below and an actor-critic that hands a goal down. Add a level by
-copying the block.*
+*A Hieros-style stack of levels, changed where Hieros's own results say its
+stack failed. Each level has a world model that ticks 4× slower than the one
+below and an actor-critic that hands a goal down. Add a level by copying the
+block.*
 
 The name is for the way the timescales nest, 1, 4, 16 and 64 steps, like the
 sections of a telescope. One level is a **Telescoper block**.
 
-Draft 2 · 2026-11-30 · Branch `family/v-telescoper` (from `family/v`: the
+Draft 3 · 2026-12-01 · Branch `family/v-telescoper` (from `family/v`: the
 architecture underneath is v1.2's) · Builds on
 [`design-manager.md`](design-manager.md), [`design-v2.md`](design-v2.md) and
 the workspace's `docs/design-map-model.md`
 
-Draft 2 settles the clock ratio (r = 4) and the dream length (72 steps, with
-the upper world models ticking inside the dream; §3).
+Draft 3 starts from Hieros (§0), which already published the stack: the
+design is now the changes to it, each with its own ablation, and the build
+order opens with Hieros's depth question (§12). It also sets a size budget:
+smaller prediction targets for the slow world models (§4), and a depth test
+bracketed by model size, so that a deeper model cannot win by being bigger
+(§12). Draft 2 settled the clock ratio (r = 4) and the dream length (72 steps,
+with the upper world models ticking inside the dream; §3).
 
 **Status: design, plus one piece of code.** Levels 1–2 exist in code
 (`family/v`, `family/next`); nothing above level 2 does. The 72-step dreams for
@@ -22,6 +28,48 @@ first check's proof is written and waits for the box (§11). Not for public
 posts.
 
 ---
+
+## 0. Starting point: Hieros
+
+[Hieros](https://arxiv.org/abs/2310.05167) (Mattes, Schlosser, Herbrich, ICML
+2024) is already this stack: DreamerV3 split into levels, each with its own
+world model (S5), its own actor-critic and a subgoal autoencoder; level i+1's
+world model trained on level i's states; goals held for 4 of the lower level's
+steps; every level paid game reward plus the goal it is given. Defaults: 3
+levels, ratio 4. Atari 100k only. Comparison and sources:
+[`prior-art-check.md`](prior-art-check.md).
+
+**Hieros did not show that its levels help.** Its depth ablation (Appendix
+F.3: depths 1–4 on Krull, Breakout, Battle Zone, Freeway) found one level
+significantly better than two or more. Its explanation: Atari's dynamics look
+the same at every timescale, and its subgoals could say nothing useful (in
+Breakout, only "raise the score").
+
+**The question this design asks:** does depth pay in a long game once the
+reasons Hieros gives are addressed? So the Telescoper is Hieros plus the
+changes below, and a change stays only if switching it off costs score.
+
+| # | change | Hieros | Telescoper | what it targets (hypothesis) | ablation at two levels | in code? |
+|---|---|---|---|---|---|---|
+| 1 | one dream (§3) | each level dreams 16 own steps in its own world model | all levels in one 72-step RSSM1 dream; slow models tick on dreamed states | upper levels learning inside models that drift from the game and from each other | `--agent.mapmodel.imag_tick False`: slow model frozen at the dream's start | yes |
+| 2 | actors read RSSM1 (§5) | an actor reads its own level only | AC_i reads RSSM1 and RSSM_i | upper levels blind to the present | manager without RSSM1's latent | needs a flag |
+| 3 | shared critic, exact gradient (§6) | each level's own actor-critic | every goal scored under one critic, Σ_c π(c) A(c) | noisy credit for a goal choice (v1's manager never learned to choose) | `--agent.manager.critic separate --agent.manager.hold 0 --agent.manager.every 4` | partly (below) |
+| 4 | re-pick on reach (§5) | goal held a fixed 4 steps | re-picked when reached, at the cap, or when the boss changes | goals that are done but still held tell the level below nothing | `--agent.manager.code_reach 1.5` | yes, config only |
+| 5 | small slow model (§4) | full S5 world model per level | deterministic GRU, small ahead/recall targets | cost, not a Hieros failure | not ablated | needs code (slim targets) |
+
+- **Change 1's ablation is not Hieros's own dream.** That needs a slow world
+  model that dreams by itself under the manager's goals; ours only predicts
+  RSSM1 ahead. Porting Hieros to Craftax as a baseline is an open question
+  (§14).
+- **Change 3's flags are v1.1's manager**: its own critic, one sampled goal per
+  decision, decisions every 4 steps, so they switch off change 4 as well.
+  `imag_tick` asserts the shared critic, so this run uses
+  `imag_tick False` unless `_imagine_mgr` gains it. Learned codes have not run
+  on the separate path; check before use.
+- **Change 4's flag:** a code counts as reached only when its cosine is above
+  `code_reach` (`goalcodes.progress`); a cosine above 1 cannot happen while the
+  codebook stays inside the unit ball, so goals run to the 16-step cap. It also
+  removes the reach bonus.
 
 ## 1. The idea
 
@@ -41,6 +89,11 @@ below it, never from the game, so level i+1 is level i copied.
         goal 2     goal 3    goal 4      │          one goal head per receiver
            └──────────┴─────────┴── game ┘          game head to every AC
 ```
+
+Already in Hieros: the stack, each world model fed by the level below, goals
+passed down, r = 4, and the reward routing (game for everyone, the goal you are
+given). Not in Hieros: the RSSM1 links to every AC, the one critic, the one
+dream (§0).
 
 ## 2. One Telescoper block
 
@@ -127,11 +180,12 @@ held-goal rollouts of v1.2 and v2 (`_imagine_hold`, `_imagine_learned`);
 | **Input, at each tick** | (a) RSSM_(i-1)'s **last** state, taken right after its update in the same step; (b) the **mean** of RSSM_(i-1)'s states over the window; (c) **action counts** summed over the window (raw one-hot, no hand-computed movement) |
 | **State** | deterministic GRU, no KL (RSSM-2 models slow structure, not one-step noise) |
 | **Goes to** | RSSM_(i+1), AC_i and the critic |
-| **Trained to** | predict RSSM_(i-1)'s state 1, 2 and 4 of its own ticks ahead; recall RSSM_(i-1)'s input 1, 2 and 4 ticks back |
+| **Trained to** | predict the level below 1, 2 and 4 of its own ticks ahead and recall it 1, 2 and 4 ticks back, with the small targets below: at level 2, RSSM1's stochastic state ahead and the encoder's embedding back; at levels 3 and up, RSSM_(i-1)'s state both ways |
 | **Gradients** | stopped on the way in (RSSM_i's loss never shapes RSSM_(i-1)) and on the way out (policy gradients never reach any RSSM) |
 
 For i = 2 this is v2's label-free RSSM-2 (`mapmodel.target memory`,
-`ahead: [1, 2, 4]`, `back: [1, 2, 4]`), plus input (a). v2 reads only the mean.
+`ahead: [1, 2, 4]`, `back: [1, 2, 4]`), plus input (a), with smaller targets
+(below). v2 reads only the mean.
 
 **Why the last state as well as the mean.** Under a plain mean, the newest step
 carries 1/4 of the weight at each level, so 1/64 inside RSSM4's input. The
@@ -147,6 +201,60 @@ honest runs it is not shown to beat the label-free version (§10).
 clocks don't already give (§3); it would feed the mean of 16 or 64 RSSM1
 latents, which is more diluted still; and it would make RSSM_i's input grow
 with i. Add it only if the check in §11.3 fails.
+
+### Size budget
+
+DreamerV3 agents in other work often run at about 30M parameters; our plain
+runs use `size50m` (47M). Counted from the configs (every linear layer's
+weights; norm scales ignored; not from a built model):
+
+| model | RSSM1 preset | 1 level | 2 levels | 3 levels | 4 levels |
+|---|---|---|---|---|---|
+| plain DreamerV3 | `size25m` | 28M | — | — | — |
+| plain DreamerV3 | `size50m` | 47M | — | — | — |
+| plain DreamerV3 | `size100m` | 99M | — | — | — |
+| Telescoper, draft-2 targets | `size50m` | — | 84M | 111M | 126M |
+| Telescoper, slim targets | `size50m` | — | 63M | 75M | 88M |
+| Telescoper, slim targets | `size25m` | — | 38M | not counted | 56M |
+
+**Where the draft-2 size went.** Not the critic: at four levels its input is
+8.6k values wide and it has 5.4M parameters (3.3M in plain DreamerV3). Most of
+it is RSSM_i's output layers, each predicting a wide target three times (1, 2
+and 4 ticks): level 2 predicts RSSM1's 5,120-value state and recalls the
+8,268-value observation, and level 3 recalls RSSM2's 10,283-value input. At
+four levels the recall heads alone have 34M.
+
+**The slim targets.**
+- **Level 2 predicts RSSM1's stochastic state** (32 categoricals of 32
+  classes, 1,024 values) instead of its whole 5,120-value state. The
+  deterministic part is RSSM1's own memory, built from earlier stochastic
+  states and actions; the stochastic part is what each new observation added.
+- **Level 2 recalls the encoder's embedding** (512 values, gradient stopped)
+  instead of the raw observation: what RSSM1 saw, already compressed.
+- **Levels 3 and up predict and recall RSSM_(i-1)'s 1,024-value state**, not
+  its input.
+- **RSSM1's state is projected to 512 values once** (a learned linear layer,
+  behind the stop-gradient) before it feeds RSSM2's last-state and mean inputs.
+- **One body for all six outputs** (3 ahead, 3 back) instead of v2's two
+  (`memfut`, `memrec`).
+
+On `size25m` the level-2 targets are narrower (a 768-value stochastic state, a
+384-value embedding). At two levels on `size50m` the slim block adds 15.7M over
+plain: RSSM2 5.5M, its heads 3.2M, AC2 3.7M, the goal-code networks 2.7M and
+the critic's wider input 0.6M.
+
+**Untested.** v2's RSSM-2 learned with the full targets; nothing shows the
+small ones teach as much. The embedding also moves as the encoder trains (as
+RSSM1's states, already targets in v2, do). Check after the depth test (§12):
+the §11.3 probe on the slim RSSM-2 and on `next_nomask`'s (v2's targets). If
+the slim state holds clearly less, go back to v2's targets at level 2 (at most
++21M at two levels).
+
+**Parameters are not the main cost.** RSSM2, RSSM3 and RSSM4 tick every 4, 16
+and 64 steps, so per-step compute is still mostly RSSM1, and the memory of a
+72-step dream goes to activations, not weights. Size matters for the
+comparison instead: a deeper model that wins may be winning by size, so the
+depth test is bracketed by size (§12).
 
 ## 5. Actor-critic AC_i
 
@@ -232,6 +340,7 @@ the routing is the design, not the shared weights.
 | shared critic, Q over all goals, exact gradient | v1.2 (`critic shared`) | yes, at two levels |
 | named goals on v2's RSSM-2 | `family/next` | half (named goals) |
 | RSSM-2 ticking inside 72-step dreams | `agent.mapmodel.imag_tick`, this branch | yes; not yet run |
+| slim targets, one head body (§4) | not in code | yes; untested |
 
 Level 2 of the block is therefore v2's RSSM-2 and goals with v1.2's manager
 training and hold rule, plus the last-state input and 72-step dreams. No run
@@ -239,7 +348,8 @@ has exactly this.
 
 ## 8. Changes from v1.2, in one list
 
-1. RSSM-2's targets: map and position → ahead/recall of RSSM1 (v2).
+1. RSSM-2's targets: map and position → ahead/recall of RSSM1 (v2), shrunk to
+   RSSM1's stochastic state and the encoder's embedding (new, §4).
 2. RSSM-2's input: hand-computed movement → raw action counts (v2); plus RSSM1's
    last state (new).
 3. Goals: 13 named → learned codes over RSSM1 changes (v2).
@@ -250,6 +360,8 @@ has exactly this.
 7. Dreams: 15 steps from every replay step → 72 steps from the last 16 steps
    of each replay row, with RSSM-2 ticking inside them (new, §3).
 8. Levels ≥ 3: everything in §3–§6 above level 2. New.
+9. Size: RSSM1 on `size25m` instead of `size50m` for the depth test and the
+   ablations (§12).
 
 ## 9. Known limits
 
@@ -331,13 +443,35 @@ checked on old data) before it goes on the box. Checks, cheapest first:
 
 ## 12. Build order
 
-1. Level 2 as the block: v2's RSSM-2 + last-state input, learned codes, v1.2's
-   manager training and hold, no reached flags, r = 4 and 72-step dreams (§3).
-   Score against `v12_nomask` and `next_nomask` on 60 worlds, at least 2
-   seeds. The dreams come in at level 2 because every level above needs them;
-   §11.4 must pass first.
-2. If 1 holds: level 3, with per-level training sequences (§9.3).
-3. Level 4 only once lives are long enough for RSSM4 to tick several times.
+Every run is honest (no rule mask), at least 2 seeds, scored on 60 worlds, and
+needs its written proof first (§11).
+
+1. **The drift check passes** (§11.4). Without it, no 72-step run.
+2. **Depth, Hieros's question on Craftax, bracketed by size.** Three arms, all
+   with 72-step dreams from the last 16 steps (§3):
+   - level 1 alone on `size25m` (28M);
+   - two levels as the block on a `size25m` RSSM1 with slim targets (38M):
+     v2's RSSM-2 + last-state input, learned codes, v1.2's manager training
+     and hold, no reached flags, r = 4;
+   - level 1 alone on `size50m` (47M), the size of our earlier runs.
+
+   Two levels beat one only if the block beats the larger plain arm, by more
+   than twice the standard error of the paired 60-world difference: it then
+   wins with fewer parameters. If it beats `size25m` but not `size50m`, size
+   can still explain the gain; add a plain arm matched to 38M before going on.
+   If it does not beat `size25m`, that is Hieros's result again: stop and find
+   out why before building anything else. `abl_plain` (`size50m`, stock
+   15-step dreams) and `v12_nomask` / `next_nomask` stay as references.
+3. **One ablation per change** (§0, changes 1–4) at two levels, on the depth
+   test's `size25m` slim block. A change stays only if switching it off lowers
+   the paired 60-world score by more than twice its standard error; otherwise
+   the simpler Hieros choice replaces it.
+4. **Level 3** only if two levels beat one, with per-level training sequences
+   (§9.3).
+5. **Level 4** only once lives are long enough for RSSM4 to tick several times.
+
+Steps 2–3 are 14 runs (3 arms × 2 seeds, 4 ablations × 2 seeds). Changes 2
+and 3 need code first (§0), and so do the slim targets (§4).
 
 ## 13. Prior work
 
@@ -355,17 +489,30 @@ checked on old data) before it goes on the box. Checks, cheapest first:
 - **HAC, HSD-3**: three-level hierarchies, with hand-designed goal spaces (HAC)
   or joint-space goals with masks (HSD-3).
 - **FeUdal Networks, HIRO**: two-level manager/worker agents.
-- **Clockwork VAE, THICK, Hieros**: multi-timescale world models. **Hieros must
-  be read before any novelty claim**: check whether it already stacks world
-  models with goal-passing actor-critics.
+- **Hieros** (Mattes et al., ICML 2024), read: it already stacks levels, each
+  with its own world model and actor-critic, the world model of level i+1
+  trained on the states of level i, subgoals held k steps, each level paid
+  game reward plus the goal it is given. Defaults: 3 levels, k = 4. The stack
+  itself, r = 4 and the routing rule are therefore not new. Its own depth
+  ablation found one level beat two to four on Atari (§0).
+- **Option-critic, DAC, HIQL**: one critic serving both levels is not new
+  either, nor is a manager with no critic of its own.
+- **Clockwork VAE, THICK, SF-RSSM**: multi-timescale world models without a
+  goal hierarchy.
 
-What may be new, pending that check: one critic whose heads are routed by the
-rule in §6 across any number of levels; a manager scored by Q over all goals
-instead of its own critic; a slow world model fed only by the level below and
-trained only on targets defined from it.
+What may be new: all levels trained in one bottom-level dream with the slow
+world models ticking on dreamed latents; one critic network routed by §6
+across any number of levels, with managers scored by Q over all codes. Full
+comparison and sources: `docs/prior-art-check.md`.
 
 ## 14. Open questions
 
+- Port Hieros itself to Craftax as a baseline? It is the only way to test
+  change 1 against Hieros's own per-level dreams rather than a frozen slow
+  model (§0).
+- Do the slim targets teach RSSM-2 as much as v2's full ones (§4)?
+- Is `size25m` big enough for Craftax? The depth test's two plain arms answer
+  it for one level.
 - Should the hold caps scale by r per level, or be learned? Level 2 at 16
   steps instead of v1.2's tested 32 is the first test of the rule.
 - Are 16 starts per replay row enough? More starts fit only if the 5090's

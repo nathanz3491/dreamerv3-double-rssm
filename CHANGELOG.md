@@ -17,6 +17,25 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
   (`docs/proofs-telescoper.md`), with the first check's probe below. Draft 2
   of the design sets the clock ratio to 4 (levels tick every 1, 4, 16, 64
   steps) and the dreams to 72 steps.
+- `docs/prior-art-check.md`: a prior-art check of the shared critic and the
+  Telescoper. One critic shared by both levels is established (option-critic,
+  DAC, HIQL); Hieros already stacks world models with goal-passing
+  actor-critics at k = 4. Our runs do not isolate the critic as the cause of
+  v1.2's gain over v1.1. Design §13 is updated to match. The note also
+  records Hieros's depth ablation: one level beat two to four on Atari.
+- Design draft 3 (`docs/design-telescoper.md`): reframed around Hieros. New
+  §0 lists the five changes to Hieros's stack, what each targets and the
+  ablation that tests it; §12's build order now opens with Hieros's depth
+  question on Craftax (one level against two, same dreams), then one ablation
+  per change.
+- A size budget in the design (§4, §12). Counted from the configs, the draft-2
+  Telescoper is 84M at two levels and 126M at four, against 47M for plain
+  `size50m`; most of the extra is RSSM_i's wide prediction outputs, not the
+  critic. Slim targets (RSSM1's stochastic state ahead, the encoder embedding
+  back, the lower state at levels 3 and up, one shared head body) bring two
+  levels to 63M on `size50m` or 38M on `size25m`. The depth test now runs at
+  `size25m` with a `size50m` plain arm as well, so a deeper model cannot win
+  by size alone (14 runs instead of 12). Not in code.
 - `agent.mapmodel.imag_tick` (default `False`): RSSM-2 keeps ticking inside
   imagination on the dreamed RSSM-1 latents and actions, from its carry at
   each start state (half-filled window included), instead of being held at
