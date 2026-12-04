@@ -12,6 +12,26 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- **The Telescoper at any depth** (`dreamerv3/telescoper.py`,
+  `--agent.tele.levels L`, L >= 2; 0 keeps the stock agent): slow GRU levels
+  ticking every 4^(i-1) steps with the slim targets of the size budget, one
+  manager per level over a learned codebook of the lower level's changes, the
+  cascade, one critic with a game head and a goal head per level, and every
+  level trained in one 72-step RSSM1 dream. Design §3–§6; the choices the
+  design leaves open are listed in the module docstring and design §15.
+  `main.make_agent` picks it; `Agent.__init__` gained an `_extra_modules`
+  hook (empty for every other agent, so earlier runs are unchanged). Replay
+  stores each level's state (float32, 4 KB a step per level) and each
+  level's goal and step count. A review against the design fixed, before any
+  run: the window mean of levels 3+ (one term per lower tick, not per step),
+  a reach that could fire on an unchanged lower state, the first goal
+  reward's baseline, and dreams restarting long holds' step counts.
+- `dreamerv3/test_telescoper_step.py`: the slow-level step against a linear
+  stand-in (windows close every 4^(i-1) steps from the episode start, the
+  training scan equals the acting path, no level sees its future, a new
+  episode forgets the old one at once, a level ticks on the lower state of
+  the same step, a level's window mean has one term per lower tick). Passes
+  on the box with `test_mapmodel_step` (69 tests).
 - **Branch `family/v-telescoper`**, from `family/v` at `e99f490`: the
   Telescoper design (`docs/design-telescoper.md`) and its proofs
   (`docs/proofs-telescoper.md`), with the first check's probe below. Draft 2

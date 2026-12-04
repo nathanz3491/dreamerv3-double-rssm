@@ -135,6 +135,9 @@ def make_agent(config):
     return embodied.RandomAgent(obs_space, act_space)
   cpdir = elements.Path(config.logdir)
   cpdir = cpdir.parent if config.replicas > 1 else cpdir
+  if config.agent.tele.levels:
+    # docs/design-telescoper.md: a stack of agent.tele.levels levels.
+    from .telescoper import Telescoper as Agent
   return Agent(obs_space, act_space, elements.Config(
       **config.agent,
       logdir=config.logdir,

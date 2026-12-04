@@ -21,11 +21,12 @@ bracketed by model size, so that a deeper model cannot win by being bigger
 (§12). Draft 2 settled the clock ratio (r = 4) and the dream length (72 steps,
 with the upper world models ticking inside the dream; §3).
 
-**Status: design, plus one piece of code.** Levels 1–2 exist in code
-(`family/v`, `family/next`); nothing above level 2 does. The 72-step dreams for
-level 2 are in code behind `agent.mapmodel.imag_tick` (§3), not yet run. The
-first check's proof is written and waits for the box (§11). Not for public
-posts.
+**Status: in code at any depth, three runs queued.** `--agent.tele.levels L`
+builds the whole stack (`dreamerv3/telescoper.py`; §15). On 2026-12-04 the
+user queued 3 and 4 levels on the 5090 box (`tele_L3` → `tele_L4`), ahead of
+the checks in §11 and the build order in §12: these runs are not the depth
+test, and they have no written proof. A 5-level run was planned and dropped
+before it started (§15). Not for public posts.
 
 ---
 
@@ -523,3 +524,61 @@ comparison and sources: `docs/prior-art-check.md`.
 - What goal_weight w for middle levels.
 - Does the cascade (§5) make lower levels thrash when a higher level re-picks
   often?
+
+## 15. Implementation (`telescoper.py`) and the first runs
+
+`--agent.tele.levels L` (L ≥ 2) builds §3–§6 with the slim targets of §4.
+Choices the design left open:
+- **Scoring a decision** uses the lower goals as they are in the dream, not
+  an "unset" token: the critic never sees an unset goal in training, so its
+  value there would be a guess (§14's open question, settled for now).
+- **Goal step counts** reach the actor and the critic as 16 buckets of the
+  hold (exact for level 2, whose hold is 16 steps).
+- **Level k's codebook** learns from changes over 8 × 4^(k-2) steps, capped
+  at the batch length minus one.
+- **Inputs to RSSM_i**: the lower level's last value, the window mean and the
+  window's action frequencies (counts divided by the steps summed). For
+  i ≥ 3 the mean has one term per lower tick (4 a window), so the newest
+  carries 1/4 as §4 says; a per-step mean of a held state would count the
+  previous window's state and round small inputs away in the bf16 sum.
+- **Level 2's ahead target** is RSSM1's posterior over its stochastic state
+  (the softmax probabilities), not the sampled one-hot.
+- **Reached** (goals 3 and up) can fire only on a step where the measured
+  level ticked: between ticks the change since the goal was set can be
+  exactly zero, and a zero change still encodes to some unit vector.
+- **A new goal's progress** starts at what a zero change scores against its
+  code, so the first goal reward is the change actually made.
+- **Dreams resume a goal's true step count.** A goal set before the replay
+  chunk began has its progress measured from the chunk's first step (its start
+  state is not in the chunk); its count stays true, so the hold runs out and
+  the step bucket reads as while acting. Only goals 4 and 5 are affected:
+  goal 2's and goal 3's holds fit inside the chunk before the dreams start.
+- These choices follow a review of the code against this design by a separate
+  agent (2026-12-04), which found the first, third and fifth points as bugs.
+
+The first runs (`~/run_tele.sh` on the box, code `~/vtele`):
+
+| | value | why |
+|---|---|---|
+| RSSM1 | `size25m` | §4's size budget |
+| batch | 8 × 128 (stock 16 × 64) | same steps per update; RSSM3 gets 8 ticks a row and RSSM4 2, so both have ahead/recall pairs |
+| dreams | 72 steps from the last 32 steps of each row | 256 rollouts, as §3 |
+| reward | game only (`survival none`), no mask | honest runs |
+| report | off (`--agent.report False`) | its compile took 20 min a launch |
+| steps | 1.1M, seed 0 | as the honest references |
+| size | 68.4M parameters at 5 levels (counted by the optimizer) | |
+| JAX | 0.6.2 (`~/envs/dv3b`), `--xla_gpu_enable_triton_gemm=false`, CUDA graphs on | the references used 0.4.33. On the 5090, 0.4.33 needs CUDA graphs off as well, and a small 72-step-dream model trained 1.42× faster on 0.6.2 with graphs on. Triton's GEMM kernels fail to launch under either version |
+
+A first `tele_L3` on jax 0.4.33 was stopped at step 7,770 and restarted from
+scratch on 0.6.2 (2026-12-04 18:45).
+
+Known gaps in these runs:
+- **No 5-level run.** RSSM5 would tick every 256 steps, longer than a 128-step
+  row, so no ahead/recall pair fits and it would never train (§9.3); it would
+  also tick about once a life. Dropped until level 5 has a way to learn, such
+  as per-level training sequences or longer rows.
+- **RSSM4 gets only the 1-tick target** (2 ticks a row).
+- **Lives are short** (§9.1): RSSM4 ticks about 4 times a life.
+- **One seed each, and a different batch shape and model size from the
+  references**, so a score gap against `abl_plain` or `next_nomask` is not
+  evidence for depth (§12).

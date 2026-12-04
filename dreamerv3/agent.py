@@ -372,6 +372,7 @@ class Agent(embodied.jax.Agent):
         self.modules.append(self.mval)
     if self._curio:
       self.modules += self.curio
+    self.modules += self._extra_modules()
     self.opt = embodied.jax.Optimizer(
         self.modules, self._make_opt(**config.opt), summary_depth=1,
         name='opt')
@@ -401,7 +402,13 @@ class Agent(embodied.jax.Agent):
       scales.pop('gphi', None)        # progress comes from the codebook
     if not self._repval:
       scales.pop('repval', None)
+    for key in ('tmem', 'tvq', 'tmgr'):
+      scales.pop(key, None)           # the Telescoper's own (telescoper.py)
     self.scales = scales
+
+  def _extra_modules(self):
+    """Modules a subclass trains on top of these (telescoper.py); none here."""
+    return []
 
   @property
   def policy_keys(self):
