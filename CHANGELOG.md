@@ -12,6 +12,14 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- `tools/telemon/` (moved here from the workspace): a read-only monitor, run
+  on the Windows PC, for this family's runs on the 5090 box over `ssh`:
+  `status` (queue, step, rate, ETA, GPU/RAM/disk), `returns` (matched-step
+  training return against the reference runs), `scores` (60-world test
+  scores), `log`, and `watch` (every 5 s; the returns heatmap every 120 s).
+  A colored dashboard in the Meridian dark palette, plain text with
+  `--no-color`. `telemon.cmd` makes it the `telemon` command once its folder
+  is on PATH. Standard library only; `python -m unittest` in that folder.
 - **The Telescoper at any depth** (`dreamerv3/telescoper.py`,
   `--agent.tele.levels L`, L >= 2; 0 keeps the stock agent): slow GRU levels
   ticking every 4^(i-1) steps with the slim targets of the size budget, one

@@ -159,7 +159,11 @@ version.
 python -m pytest dreamerv3/
 python -m pytest embodied/tests/test_replay.py -k save_skip
 python -m pytest tools/test_probe_stats.py tools/test_map_probe.py   # numpy only
+(cd tools/telemon && python -m unittest)                             # stdlib only
 ```
+
+Monitor the box's runs from the PC with `telemon status` (also `returns`,
+`scores`, `log RUN`, `watch`): see [`tools/telemon/README.md`](tools/telemon/README.md).
 
 - `test_craftax_goals`, `test_craftax_map`, `test_craftax_potential`,
   `test_craftax_valid`: the env-side features against the game itself (the
