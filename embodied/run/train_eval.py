@@ -123,7 +123,7 @@ def train_eval(
   should_save(step)  # Register that we just saved.
 
   print('Start training loop')
-  train_policy = lambda *args: agent.policy(*args, mode='train')
+  train_policy = lambda *args: agent.policy(*args, mode='collect')
   eval_policy = lambda *args: agent.policy(*args, mode='eval')
   driver_train.reset(agent.init_policy)
   while step < args.steps:

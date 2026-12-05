@@ -1,9 +1,10 @@
 # Changelog
 
-All notable changes to `family/market` (the market agent on DreamerV3 for
-Craftax) are recorded here. The branch starts from `family/next`, the base
-agent's code, so `family/next`'s entries and `main`'s are kept below. The
-format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+All notable changes to `family/afford` (the affordance agent: `family/market`
+at `dbfd46f` plus the affordance model) are recorded here. `family/market`
+starts from `family/next`, the base agent's code, so the market's,
+`family/next`'s and `main`'s entries are kept below. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 The history of every family up to the split is in `CHANGELOG.md` at tag
 `archive/full-2026-11-08`; the next family's part is summarised under
@@ -12,6 +13,25 @@ The history of every family up to the split is in `CHANGELOG.md` at tag
 ## [Unreleased]
 
 ### Added
+- **Branch `family/afford`**, from `family/market` at `dbfd46f`: the
+  affordance model (`dreamerv3/afford.py`, `agent.afford.*`, off by default;
+  design `docs/design-afford.md`). Five small heads on the stop-gradient
+  world-model feature predict, for all 43 actions, how much the observation
+  would change; they learn from the change the taken action caused, weighted
+  by how rarely each observation dimension changes (counted over a warm-up,
+  then frozen), each head on its own bootstrap half of the batch. A soft logit
+  bias pushes down actions the heads agree are inert and lifts ones they
+  disagree about, while acting, in imagination and in the losses; an
+  exploration floor spends 1% of the policy's mass off the inert actions; a
+  probe takes 5% of collecting steps from the heads' disagreement (new driver
+  mode `collect`; scoring uses `train`, so it never probes). It reads no
+  rules, `obs['valid']` or achievement flags. Not trained or scored.
+  `dreamerv3/test_afford.py` and `tools/run_tests.py` (a pytest-free runner).
+- **Finding: the categorical actor has never applied `policy.unimix`.**
+  `embodied/jax/heads.py` builds `outs.Categorical(logits)` without the
+  configured 0.01, so no run of any family had DreamerV3's exploration floor.
+  `--agent.afford.floor_dist uniform` (with the gate and probe off) is the
+  control run that adds it and nothing else.
 - **`market12_lphi`'s score** (the learned potential): 5.77 ± 0.20 on the 30
   fixed worlds, 5.90 ± 0.13 on 60. Paired on 60 worlds: −0.57 ± 0.23 against
   `market12_noq` (hand-written Φ), −0.15 ± 0.23 against `market_quota` (no

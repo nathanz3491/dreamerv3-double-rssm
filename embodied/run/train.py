@@ -90,7 +90,11 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
   cp.load_or_save()
 
   print('Start training loop')
-  policy = lambda *args: agent.policy(*args, mode='train')
+  # mode='collect' (not 'train') is the training driver's mode: it samples like
+  # 'train' and is the only mode in which the affordance probe may replace the
+  # actor's action (agent.py: policy). Every scorer and audit tool calls
+  # policy(mode='train'), so a scored run measures the policy as trained.
+  policy = lambda *args: agent.policy(*args, mode='collect')
   driver.reset(agent.init_policy)
   while step < args.steps:
 

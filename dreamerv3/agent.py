@@ -10,6 +10,7 @@ import ninjax as nj
 import numpy as np
 import optax
 
+from . import afford as afflib
 from . import mapmodel as mapmod
 from . import rssm
 from . import craftax_valid as cvalid
@@ -25,6 +26,46 @@ sample = lambda xs: jax.tree.map(lambda x: x.sample(nj.seed()), xs)
 prefix = lambda xs, p: {f'{p}/{k}': v for k, v in xs.items()}
 concat = lambda xs, a: jax.tree.map(lambda *x: jnp.concatenate(x, a), *xs)
 isimage = lambda s: s.dtype == np.uint8 and len(s.shape) == 3
+
+
+class Counter(nj.Module):
+  """A train-step counter kept with the parameters, so acting can read it too."""
+
+  def __init__(self):
+    self.n = nj.Variable(jnp.zeros, (), i32, name='n')
+
+  def read(self):
+    return self.n.read()
+
+  def inc(self):
+    self.n.write(self.n.read() + 1)
+
+
+class Rarity(nj.Module):
+  """How often each dimension of the observation changed, counted over the
+  warm-up and then left alone (afford.rarity_weights turns the counts into the
+  label's per-dimension weights).
+
+  Freezing matters: if the weights kept following the data, an action the agent
+  starts using would make its own dimension look less rare, its effect would
+  shrink toward the drift level, and the gate would start suppressing the very
+  action that had just become useful.
+  """
+
+  def __init__(self, size):
+    self.changed = nj.Variable(jnp.zeros, (size,), f32, name='changed')
+    self.steps = nj.Variable(jnp.zeros, (), f32, name='steps')
+
+  def observe(self, delta, keep, eps):
+    """delta (B, T, D) observation changes, keep (B, T) which are real
+    transitions inside one episode."""
+    hit = (jnp.abs(f32(delta)) > eps).astype(f32) * f32(keep)[..., None]
+    self.changed.write(self.changed.read() + hit.sum((0, 1)))
+    self.steps.write(self.steps.read() + f32(keep).sum())
+
+  def weights(self, floor):
+    return afflib.rarity_weights(self.changed.read(), self.steps.read(), floor,
+                                 jnp)
 
 
 class Agent(embodied.jax.Agent):
@@ -331,8 +372,44 @@ class Agent(embodied.jax.Agent):
           impl='meanstd', rate=float(mk.brate), limit=1e-8, debias=True,
           name='mbase')
 
+    # --- the affordance model (docs/design-afford.md), default off -----------
+    # An ensemble of small heads on the world-model feature predicts, for all
+    # 43 actions at once, how much the observation would change if that action
+    # were taken here -- trained on the real change the action actually taken
+    # caused (afford.effect_label). The gate turns "the members agree this
+    # action does nothing" into a soft logit prior, and the probe presses the
+    # actions the members disagree about. It reads no game rules: no
+    # obs['valid'], no action indices, no observation layout, no achievement
+    # flags. It is the honest replacement for the rule mask that family/masked
+    # names as the open idea ("block an action only when a world-model ensemble
+    # agrees it does nothing, so an effect not yet learned stays pressable").
+    self._use_afford = bool(config.afford.enabled)
+    if self._use_afford:
+      assert not self._valid_mask, 'the rule mask counts as cheating'
+      assert 'vector' in obs_space, 'the effect label reads obs vector'
+      af = config.afford
+      assert int(af.members) > 1, 'the gate needs members that can disagree'
+      self._af = af
+      self._af_warmup = int(af.warmup)
+      self._af_eps = float(af.eps)
+      self._af_dim = int(obs_space['vector'].shape[0])
+      # outscale stays at 1.0 on purpose. A zero-initialised head would have
+      # every member predict the same thing from the first step, so the
+      # ensemble would look confident about everything and the gate would
+      # suppress every action it had not seen yet.
+      self.afford = [
+          embodied.jax.MLPHead(
+              elements.Space(np.float32, (self._n_act,)), 'mse',
+              layers=int(af.layers), units=int(af.units), act='silu',
+              norm='rms', outscale=1.0, winit='trunc_normal_in',
+              name=f'afford{i}') for i in range(int(af.members))]
+      self.affclock = Counter(name='affclock')
+      self.affrar = Rarity(self._af_dim, name='affrar')
+
     self.modules = [
         self.dyn, self.enc, self.dec, self.rew, self.con, self.pol, self.val]
+    if self._use_afford:
+      self.modules += self.afford
     if self._market:
       self.modules.append(self.qhead)
     if self._shape:
@@ -371,6 +448,8 @@ class Agent(embodied.jax.Agent):
       scales.pop('rdy', None)
     if not self._shift:
       scales.pop('mkt', None)
+    if not self._use_afford:
+      scales.pop('afford', None)
     if not self._use_mgr:
       scales.pop('gphi', None)
       scales.pop('mpolicy', None)
@@ -389,6 +468,10 @@ class Agent(embodied.jax.Agent):
       keys.append('mgr')            # the manager picks goals while acting
     if self._shift:
       keys.append('mkt')            # and the market sets the price
+    if self._use_afford:
+      # The ensemble acts: it gates the actor's logits and the probe reads its
+      # disagreement. The clock decides whether the warm-up is over.
+      keys += [r'afford\d*', 'affclock']
     return '^(' + '|'.join(keys) + ')/'
 
   @property
@@ -409,6 +492,10 @@ class Agent(embodied.jax.Agent):
       spaces['mshift'] = elements.Space(np.float32, (2,))
       spaces['mfeat'] = elements.Space(np.float32, (mktlib.N_FEAT,))
       spaces['mdraw'] = elements.Space(np.float32)   # 1 where a draw was made
+    if self._use_afford:
+      # 1 on the steps where the probe, not the actor, chose the action. Only
+      # a metric; the losses read nothing from it.
+      spaces['probe'] = elements.Space(np.float32)
     if self.config.replay_context:
       entries = dict(
           enc=self.enc.entry_space,
@@ -487,7 +574,12 @@ class Agent(embodied.jax.Agent):
   def policy(self, carry, obs, mode='train'):
     # mode is static (traced once per value). 'greedy' takes the most likely
     # action and goal everywhere the agent acts; every other mode samples.
+    # 'collect' is the training driver's mode: it samples like 'train' and is
+    # the only mode in which the affordance probe may replace the action, so a
+    # scored run (tools/death_eval.py uses 'train') measures the policy the
+    # actor was trained under, with the gate and without the exploration.
     self._greedy = (mode == 'greedy')
+    self._collect = (mode == 'collect')
     (enc_carry, dyn_carry, dec_carry, map_carry, prevact) = carry
     kw = dict(training=False, single=True)
     reset = obs['is_first']
@@ -520,8 +612,15 @@ class Agent(embodied.jax.Agent):
       policy = self._masked(policy, obs['valid'] > 0.5)
     else:
       policy = self._masked(policy, None)
+    if self._use_afford:
+      policy = self._afford(policy, self.feat2tensor(feat), 1)
     act = jax.tree.map(self._choose, policy)
+    probe = jnp.zeros(reset.shape, f32)
+    if self._use_afford and self._collect and float(self._af.probe) > 0:
+      act, probe = self._afford_probe(feat, act)
     out = {}
+    if self._use_afford:
+      out['probe'] = probe
     out['finite'] = elements.tree.flatdict(jax.tree.map(
         lambda x: jnp.isfinite(x).all(range(1, x.ndim)),
         dict(obs=obs, carry=carry, tokens=tokens, feat=feat, act=act)))
@@ -573,6 +672,88 @@ class Agent(embodied.jax.Agent):
     # A low threshold errs toward allowing: a false "impossible" blocks an
     # action in every dream, a false "possible" merely costs a no-op.
     return sg(jax.nn.sigmoid(logit)) > self._valid_threshold
+
+  # --- the affordance model (docs/design-afford.md) ---------------------------
+  def _afford_preds(self, x, bdims):
+    """(..., D) world-model features -> (E, ..., A): every member's predicted
+    log1p(effect) of every action.
+
+    Stop-gradient on the way in, as on the way out: the ensemble is a model of
+    what the actions do, and neither the actor's nor the critic's loss may
+    reshape it into whatever raises return.
+    """
+    return jnp.stack([f32(m(sg(x), bdims).pred()) for m in self.afford], 0)
+
+  def _afford_live(self):
+    """1 once the warm-up is over, 0 before it. A traced value, so the gate
+    fades in with a multiplication rather than a Python branch."""
+    return f32(self.affclock.read() >= self._af_warmup)
+
+  def _afford(self, policy, x, bdims, stats=False):
+    """The actor's policy with the affordance gate and the exploration floor.
+
+    Called in the same three places the rule mask was -- while acting, inside
+    the imagined rollouts, and where the losses re-read the policy -- so the
+    policy the actor is trained under is the policy it acts with. With
+    afford.enabled False it returns the policy untouched; through the warm-up it
+    returns the same distribution the actor produced.
+
+    With ``stats`` it also returns rule-free diagnostics of the gate.
+    """
+    if not self._use_afford:
+      return (policy, {}) if stats else policy
+    live = self._afford_live()
+    mu, sd = afflib.ensemble_stats(self._afford_preds(x, bdims), jnp)
+    af = self._af
+    bias, info = afflib.gate(
+        mu, sd, float(af.tau_rel), float(af.tau_sd), float(af.s_rel),
+        float(af.s_sd), float(af.beta), float(af.gamma), jnp)
+    bias = sg(bias) * live
+    logits = f32(policy['action'].logits)
+    raw = jax.nn.softmax(logits, -1)
+    gated = bias if bool(af.gate) else jnp.zeros_like(bias)
+    floor = float(af.floor) * live
+    if float(af.floor) > 0:
+      uniform = 1.0 if af.floor_dist == 'uniform' else float(af.floor_uniform)
+      out = afflib.mix_floor(logits, gated, floor, uniform, jnp)
+    else:
+      out = logits + gated
+    policy = {**policy, 'action': jouts.Categorical(out)}
+    if not stats:
+      return policy
+    after = jax.nn.softmax(out, -1)
+    mets = {
+        'live': live,
+        'inert_frac': info['inert'].mean(-1).mean(),
+        'unknown_frac': info['unknown'].mean(-1).mean(),
+        # How much of the actor's probability sits on actions the ensemble
+        # confidently calls inert, before and after the gate. This is the
+        # rule-free analogue of experiment A's "valid-action mass".
+        'mass_inert_raw': (raw * info['inert']).sum(-1).mean(),
+        'mass_inert': (after * info['inert']).sum(-1).mean(),
+        'sd': sd.mean(),
+        'sd_max': sd.max(),
+        'ref_sd': info['ref_sd'].mean(),
+        'mu_spread': mu.std(-1).mean(),
+    }
+    return policy, mets
+
+  def _afford_probe(self, feat, act):
+    """The acting-time probe: on a small share of the steps the action comes
+    from the ensemble's disagreement instead of the actor (docs/design-afford.md
+    §4). Only while collecting training data -- scoring runs the policy as
+    trained, with the gate and without the probe."""
+    af = self._af
+    live = self._afford_live()
+    sd = afflib.ensemble_stats(
+        self._afford_preds(self.feat2tensor(feat), 1), jnp)[1]
+    q = afflib.probe_probs(
+        sd, float(af.probe_temp), float(af.probe_uniform), jnp)
+    pick = jax.random.categorical(nj.seed(), jnp.log(q), -1).astype(i32)
+    do = jax.random.bernoulli(
+        nj.seed(), float(af.probe) * live, act['action'].shape)
+    act = {**act, 'action': jnp.where(do, pick, act['action'])}
+    return act, f32(do)
 
   def _goalfeat(self, goal, phase):
     """What the actor and its critic see of the manager: goal and its age.
@@ -838,8 +1019,9 @@ class Agent(embodied.jax.Agent):
 
     def act(feat, goal, phase):
       x = jnp.concatenate([actor(feat), self._goalfeat(goal, phase)], -1)
-      return sample(self._masked(
-          self.pol(x, 1), self._dream_valid(self.feat2tensor(feat), 1)))
+      ft = self.feat2tensor(feat)
+      return sample(self._afford(
+          self._masked(self.pol(x, 1), self._dream_valid(ft, 1)), ft, 1))
 
     def step(carry, _):
       dc = {k: carry[k] for k in ('deter', 'stoch')}
@@ -1074,6 +1256,11 @@ class Agent(embodied.jax.Agent):
         self.loss, carry, obs, prevact, training=True, has_aux=True)
     metrics.update(mets)
     self.slowval.update()
+    if self._use_afford:
+      # The warm-up clock: the gate and the probe switch on after afford.warmup
+      # train updates, and the rarity counts freeze at the same point. Kept
+      # with the parameters so acting can read it.
+      self.affclock.inc()
     outs = {}
     if self.config.replay_context:
       names = dict(stepid=stepid, enc=entries[0], dyn=entries[1],
@@ -1158,6 +1345,48 @@ class Agent(embodied.jax.Agent):
       keep = f32(~reset[:, 1:])
       closs = sum(m(x, 2).loss(tgt) for m in self.curio) * keep
       losses['curio'] = jnp.concatenate([closs, jnp.zeros((B, 1), f32)], 1)
+    if self._use_afford:
+      # --- the effect label and the ensemble's loss -------------------------
+      # The label is how much the observation changed from this step to the
+      # next -- the action actually taken, weighted by how rare each
+      # dimension's changes are (afford.rarity_weights). It reads the agent's
+      # own observations and actions and nothing else: no rules, no action
+      # indices, no observation layout, no achievement flags.
+      vec = f32(obs['vector'])
+      delta = vec[:, 1:] - vec[:, :-1]
+      keep = f32(~reset[:, 1:])              # the next step is in this episode
+      # The counts are gathered over the warm-up and then frozen, so an action
+      # the agent starts using cannot shrink its own effect.
+      warm = f32(self.affclock.read() < self._af_warmup)
+      self.affrar.observe(delta, keep * warm * f32(training), self._af_eps)
+      weights = self.affrar.weights(float(self._af.rarity_floor))
+      label = jnp.log1p(
+          afflib.effect_label(delta, weights, self._af_eps, jnp))
+      taken = prevact['action'][:, 1:]       # the action that caused the change
+      x = sg(self.feat2tensor(repfeat))[:, :-1]
+      preds = self._afford_preds(x, 2)       # (E, B, T-1, A)
+      pick = lambda p: jnp.take_along_axis(p, taken[..., None], -1)[..., 0]
+      # Bootstrap masks: each member sees an independent half of the batch, so a
+      # rare state-action pair stays something the members disagree about for as
+      # long as it is rare (docs/design-afford.md §2). 1/p keeps the loss scale.
+      boot = float(self._af.bootstrap)
+      if boot > 0:
+        masks = f32(jax.random.bernoulli(nj.seed(), boot, (len(preds), *keep.shape)))
+      else:
+        masks = jnp.ones((len(preds), *keep.shape), f32)
+      err = afflib.member_loss(preds, taken, sg(label), masks, jnp)
+      losses['afford'] = jnp.concatenate(
+          [err.mean(0) * keep / max(boot, 1.0), jnp.zeros((B, 1), f32)], 1)
+      mu, sd = afflib.ensemble_stats(preds, jnp)
+      n = jnp.maximum(keep.sum(), 1.0)
+      metrics.update({
+          'afford/label': (label * keep).sum() / n,
+          'afford/pred': (pick(mu) * keep).sum() / n,
+          'afford/sd': sd.mean(),
+          'afford/sd_taken': (pick(sd) * keep).sum() / n,
+          'afford/probe_frac': f32(obs['probe']).mean(),
+          'afford/warm': warm,
+      })
     if self._use_map:
       tick = self._map_tick
       # sg on the way IN: RSSM-2's loss must never reach RSSM-1.
@@ -1247,9 +1476,11 @@ class Agent(embodied.jax.Agent):
       imgfeat, imgact, goals, phases, flags, reached = self._imagine_hold(
           starts, first, frozen, start2, flags0, goal0, phase0, H, training)
     else:
-      policyfn = lambda feat: sample(self._masked(
-          self.pol(self.actor2tensor(feat, frozen), 1),
-          self._dream_valid(self.feat2tensor(feat), 1)))
+      def policyfn(feat):
+        ft = self.feat2tensor(feat)
+        return sample(self._afford(
+            self._masked(self.pol(self.actor2tensor(feat, frozen), 1),
+                         self._dream_valid(ft, 1)), ft, 1))
       _, imgfeat, imgprevact = self.dyn.imagine(starts, policyfn, H, training)
       imgfeat = concat([sg(first, skip=self.config.ac_grads), sg(imgfeat)], 1)
       lastact = policyfn(jax.tree.map(lambda x: x[:, -1], imgfeat))
@@ -1306,16 +1537,18 @@ class Agent(embodied.jax.Agent):
                               self.eretnorm, self.evalnorm, self.eadvnorm,
                               self._curio_weight)
         metrics['curiosity/reward'] = cur.mean()
-      los, imgloss_out, mets = imag_loss_streams(
-          imgact, con,
+      pol, amets = self._afford(
           self._masked(self.pol(ainp, 2), self._dream_valid(inp, 2)),
-          streams,
+          inp, 2, stats=True)
+      los, imgloss_out, mets = imag_loss_streams(
+          imgact, con, pol, streams,
           update=training,
           contdisc=self.config.contdisc,
           horizon=self.config.horizon,
           **self.config.imag_loss)
       losses.update({k: v.mean(1).reshape((B, K)) for k, v in los.items()})
       metrics.update(mets)
+      metrics.update(prefix(amets, 'afford'))
       imgloss_out['ret'] = imgloss_out['ret/game']
       metrics['manager/reach_rate'] = event.sum(1).mean()
       metrics['manager/goal_rew'] = grew.mean()
@@ -1331,11 +1564,14 @@ class Agent(embodied.jax.Agent):
         qs, ql = self._qheads(ainp, 2)
         profit = self._profit(qs, ql, price[:, None])
         cinp = jnp.concatenate([ainp, profit], -1)
+      pol, amets = self._afford(
+          self._masked(self.pol(ainp, 2), self._dream_valid(inp, 2)),
+          inp, 2, stats=True)
       los, imgloss_out, mets = imag_loss(
           imgact,
           rew,
           con,
-          self._masked(self.pol(ainp, 2), self._dream_valid(inp, 2)),
+          pol,
           self.val(cinp, 2),
           self.slowval(cinp, 2),
           self.retnorm, self.valnorm, self.advnorm,
@@ -1345,6 +1581,7 @@ class Agent(embodied.jax.Agent):
           **self.config.imag_loss)
       losses.update({k: v.mean(1).reshape((B, K)) for k, v in los.items()})
       metrics.update(mets)
+      metrics.update(prefix(amets, 'afford'))
     if self._market:
       qloss, qmets = self._q_loss(
           qs, ql, imgact, rew_score, alive, con, price, training)
@@ -1493,6 +1730,8 @@ class Agent(embodied.jax.Agent):
       keys += ['goal', 'gphase']      # what the agent pursued at each step
     if self._shift:
       keys += ['pstar', 'mshift', 'mfeat', 'mdraw']   # the market at each step
+    if self._use_afford:
+      keys += ['probe']               # where the probe chose the action
     obs = {k: data[k] for k in keys}
     prepend = lambda x, y: jnp.concatenate([x[:, None], y[:, :-1]], 1)
     prevact = {k: prepend(prevact[k], data[k]) for k in self.act_space}

@@ -1,4 +1,13 @@
-# DreamerV3 on Craftax: the market agent (`family/market`)
+# DreamerV3 on Craftax: the affordance agent (`family/afford`)
+
+**This branch is `family/market` at `dbfd46f` plus the affordance model**
+(`dreamerv3/afford.py`, `--agent.afford.enabled True`, off by default): an
+ensemble that learns from the agent's own observations which actions would
+change anything, as an honest replacement for the rule mask. Design, arms and
+checks before a run: [docs/design-afford.md](docs/design-afford.md). It has not
+been trained or scored. The rest of this README describes the market base.
+
+# The market agent (`family/market`)
 
 **Status: `market12` (6.28 on 60 worlds) is the best honest run so far,
 level with v1.2; `market12_full`, the first moving-price run, is training
@@ -314,6 +323,8 @@ python -c "from dreamerv3.craftax_features import validate_against_craftax as v;
 python -m pytest dreamerv3/
 python -m pytest embodied/tests/test_replay.py -k save_skip
 python -m pytest dreamerv3/test_shaping.py      # needs Craftax
+python -m pytest dreamerv3/test_afford.py       # the affordance model
+python tools/run_tests.py afford                # the same without pytest
 ```
 
 `test_audit_fixes.py`, `test_taste.py`, `test_mapmodel_step.py` and

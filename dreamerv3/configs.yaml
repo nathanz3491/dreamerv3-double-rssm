@@ -113,7 +113,7 @@ defaults:
     coordinator_address: ''
 
   agent:
-    loss_scales: {rec: 1.0, rew: 1.0, con: 1.0, dyn: 1.0, rep: 0.1, policy: 1.0, value: 1.0, repval: 0.3, feas: 1.0, gphi: 1.0, mpolicy: 1.0, memfut: 1.0, memrec: 1.0, curio: 1.0, qhead: 1.0, mkt: 1.0, shp: 1.0, rdy: 1.0}
+    loss_scales: {rec: 1.0, rew: 1.0, con: 1.0, dyn: 1.0, rep: 0.1, policy: 1.0, value: 1.0, repval: 0.3, feas: 1.0, gphi: 1.0, mpolicy: 1.0, memfut: 1.0, memrec: 1.0, curio: 1.0, qhead: 1.0, mkt: 1.0, shp: 1.0, rdy: 1.0, afford: 1.0}
     opt: {lr: 4e-5, agc: 0.3, eps: 1e-20, beta1: 0.9, beta2: 0.999, momentum: True, wd: 0.0, schedule: const, warmup: 1000, anneal: 0}
     ac_grads: False
     dyn:
@@ -206,6 +206,34 @@ defaults:
     lphihead: {layers: 2, units: 512, act: silu, norm: rms, output: binary, outscale: 1.0, winit: trunc_normal_in}
     market: {enabled: False, shift: False, price0: 0.01, k: 8, a_s: 1.0, a_d: 0.0, eps_s: 1.0, eps_d: 1.0, bound: 2.3, dead: 0.05, sigma: 0.1, window: 32, hold: 1, mu_bound: 1.5, awr_temp: 1.0, awr_wmax: 20.0, brate: 0.01, hidden: 64, layers: 2}
     qhead: {layers: 2, units: 512, act: silu, norm: rms, outscale: 0.0, winit: trunc_normal_in}
+    # --- the affordance model (docs/design-afford.md): the honest replacement
+    # for the rule mask. `members` small heads on the world-model feature
+    # predict, for all 43 actions at once, log1p of the effect label -- how much
+    # the observation would change -- trained on the change the action actually
+    # taken caused (afford.effect_label). Nothing here reads the game's rules,
+    # obs['valid'], the action indices, the observation layout or obs['ach'].
+    # gate: the logit bias of the actions the members confidently call inert
+    # (-beta, soft, never a hard zero) and of the ones they disagree about
+    # (+gamma). floor: the share of the policy's mass kept for exploration,
+    # spent on the actions the gate does not call inert (floor_dist gate) or
+    # spread evenly (uniform -- DreamerV3's unimix, which this fork's
+    # categorical actor never applied: see docs/design-afford.md §5). probe: the share
+    # of *collecting* steps whose action comes from the members' disagreement
+    # instead of the actor (mode='collect' only, so scoring never probes).
+    # tau_rel: how much more than the state's most inert action counts as an
+    # effect, in the label's log units (0.7 is twice as much). tau_sd: how much
+    # disagreement between the members counts as "not learned yet", same units.
+    # warmup: train updates before the gate and the probe switch on and the
+    # rarity weights freeze (10000 updates = 20k env steps at train_ratio 512
+    # with 16x64 batches, under 2% of a 1.1M-step run). eps: the size below
+    # which a change in a dimension counts as noise. rarity_floor: the smallest
+    # change rate a dimension can have in its weight. bootstrap: the share of
+    # each batch every member sees (0.5 = an independent half per member, the
+    # loss divided by the rate so its scale is unchanged). Without it all
+    # members see the same data and, on a deterministic target, converge
+    # towards one function -- the disagreement the gate and the probe read would
+    # then shrink everywhere and the gate would become a mask on the mean.
+    afford: {enabled: False, members: 5, layers: 2, units: 512, gate: True, beta: 6.0, gamma: 0.5, tau_rel: 0.7, tau_sd: 0.35, s_rel: 0.15, s_sd: 0.1, floor: 0.01, floor_dist: gate, floor_uniform: 0.2, probe: 0.05, probe_temp: 2.0, probe_uniform: 0.2, warmup: 10000, eps: 0.001, rarity_floor: 0.0001, bootstrap: 0.5}
     memhead: {layers: 2, units: 1024, act: silu, norm: rms, outscale: 1.0, winit: trunc_normal_in}
     gphihead: {layers: 2, units: 1024, act: silu, norm: rms, output: mse, outscale: 1.0, winit: trunc_normal_in}
     # --- RSSM-2 as a memory (mapmodel.py). enabled False is the plain agent.
