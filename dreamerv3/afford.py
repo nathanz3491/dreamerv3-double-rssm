@@ -99,6 +99,18 @@ def member_loss(preds, taken, label, masks, xp=np):
   return err * masks
 
 
+def ensemble_loss(preds, taken, label, masks, rate, xp=np):
+  """(...) the ensemble's loss per sample: the members' squared errors on the
+  taken action (``member_loss``), averaged over members and divided by the
+  bootstrap ``rate``.
+
+  Each member sees a share ``rate`` of the batch, so without the division its
+  loss -- and with it the heads' effective learning rate -- would shrink by
+  that share. ``rate`` is 1 for the plain ensemble, whose masks are all 1.
+  """
+  return member_loss(preds, taken, label, masks, xp).mean(0) / rate
+
+
 def gate(mu, sd, tau_rel, tau_sd, s_rel, s_sd, beta, gamma, xp=np):
   """The additive logit bias of the affordance gate.
 

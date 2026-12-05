@@ -104,17 +104,31 @@ def test_without_masks_the_loss_is_the_plain_mean_over_members():
 
 
 def test_a_half_mask_keeps_the_scale_of_the_loss_on_average():
-  # The agent divides by the mask's rate; over many draws the masked loss times
-  # 1/p is the unmasked one, so bootstrap does not rescale the learning rate.
+  # ensemble_loss (what the agent calls) divides by the mask's rate; over many
+  # draws the masked loss is the unmasked one, so bootstrap does not rescale
+  # the heads' learning rate.
   preds = np.random.default_rng(1).normal(size=(3, 1, 5))
   taken, label = np.array([2]), np.array([0.0])
-  full = float(aff.member_loss(preds, taken, label, np.ones((3, 1))).mean())
+  full = float(aff.ensemble_loss(preds, taken, label, np.ones((3, 1)), 1.0)[0])
   rng = np.random.default_rng(2)
   acc = 0.0
   for _ in range(2000):
     masks = (rng.random((3, 1)) < 0.5).astype(np.float64)
-    acc += float(aff.member_loss(preds, taken, label, masks).mean()) * 2.0
+    acc += float(aff.ensemble_loss(preds, taken, label, masks, 0.5)[0])
   assert abs(acc / 2000 - full) < 0.05 * max(full, 1e-3)
+
+
+def test_the_loss_is_divided_by_the_bootstrap_rate():
+  # Before this was a function, the agent divided by max(rate, 1) = 1 and the
+  # bootstrap ensemble trained at half the documented loss scale.
+  preds = np.random.default_rng(3).normal(size=(4, 2, 6))
+  taken, label = np.array([1, 5]), np.array([0.3, -0.2])
+  ones = np.ones((4, 2))
+  plain = aff.ensemble_loss(preds, taken, label, ones, 1.0)
+  np.testing.assert_allclose(
+      aff.ensemble_loss(preds, taken, label, ones, 0.5), 2.0 * plain, rtol=1e-6)
+  np.testing.assert_allclose(
+      plain, aff.member_loss(preds, taken, label, ones).mean(0), rtol=1e-6)
 
 
 # --- the gate ------------------------------------------------------------------

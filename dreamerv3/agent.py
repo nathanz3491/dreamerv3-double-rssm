@@ -1374,9 +1374,10 @@ class Agent(embodied.jax.Agent):
         masks = f32(jax.random.bernoulli(nj.seed(), boot, (len(preds), *keep.shape)))
       else:
         masks = jnp.ones((len(preds), *keep.shape), f32)
-      err = afflib.member_loss(preds, taken, sg(label), masks, jnp)
+      loss = afflib.ensemble_loss(
+          preds, taken, sg(label), masks, boot if boot > 0 else 1.0, jnp)
       losses['afford'] = jnp.concatenate(
-          [err.mean(0) * keep / max(boot, 1.0), jnp.zeros((B, 1), f32)], 1)
+          [loss * keep, jnp.zeros((B, 1), f32)], 1)
       mu, sd = afflib.ensemble_stats(preds, jnp)
       n = jnp.maximum(keep.sum(), 1.0)
       metrics.update({

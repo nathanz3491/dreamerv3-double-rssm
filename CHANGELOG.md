@@ -32,6 +32,15 @@ The history of every family up to the split is in `CHANGELOG.md` at tag
   configured 0.01, so no run of any family had DreamerV3's exploration floor.
   `--agent.afford.floor_dist uniform` (with the gate and probe off) is the
   control run that adds it and nothing else.
+### Fixed
+- The affordance ensemble's loss under bootstrap masks was divided by
+  `max(bootstrap, 1) = 1` instead of the bootstrap rate, so with the default
+  0.5 the heads trained at half the loss scale the design documents. The
+  scaling now lives in `afford.ensemble_loss`, which the agent calls and
+  `test_afford.py` tests (it used to apply 1/p itself, so it could not catch
+  this).
+
+### Added (market base)
 - **`market12_lphi`'s score** (the learned potential): 5.77 ± 0.20 on the 30
   fixed worlds, 5.90 ± 0.13 on 60. Paired on 60 worlds: −0.57 ± 0.23 against
   `market12_noq` (hand-written Φ), −0.15 ± 0.23 against `market_quota` (no
