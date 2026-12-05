@@ -21,7 +21,9 @@ bracketed by model size, so that a deeper model cannot win by being bigger
 (§12). Draft 2 settled the clock ratio (r = 4) and the dream length (72 steps,
 with the upper world models ticking inside the dream; §3).
 
-**Status: in code at any depth, three runs queued.** `--agent.tele.levels L`
+**Status: in code at any depth; `tele_L3` and `tele_L1` scored, `tele_L4`
+training, then `tele_L2` (2026-12-05).** So far the plain agent beats three
+levels at matched settings, 6.15 vs 5.27 (§15). `--agent.tele.levels L`
 builds the whole stack (`dreamerv3/telescoper.py`; §15). On 2026-12-04 the
 user queued 3 and 4 levels on the 5090 box (`tele_L3` → `tele_L4`), ahead of
 the checks in §11 and the build order in §12: these runs are not the depth
@@ -570,7 +572,7 @@ The first runs (`~/run_tele.sh` on the box, code `~/vtele`):
 | report | off (`--agent.report False`) | its compile took 20 min a launch |
 | steps | 1.1M, seed 0 | as the honest references |
 | size | 68.4M parameters at 5 levels (counted by the optimizer) | |
-| JAX | 0.6.2 (`~/envs/dv3b`), `--xla_gpu_enable_triton_gemm=false`, CUDA graphs on | the references used 0.4.33. On the 5090, 0.4.33 needs CUDA graphs off as well, and a small 72-step-dream model trained 1.42× faster on 0.6.2 with graphs on. Triton's GEMM kernels fail to launch under either version |
+| JAX | 0.6.2 (`~/envs/dv3b`), `--xla_gpu_enable_triton_gemm=false`, CUDA graphs on (off for `tele_L4`, see below) | the references used 0.4.33. On the 5090, 0.4.33 needs CUDA graphs off as well, and a small 72-step-dream model trained 1.42× faster on 0.6.2 with graphs on. Triton's GEMM kernels fail to launch under either version |
 
 A first `tele_L3` on jax 0.4.33 was stopped at step 7,770 and restarted from
 scratch on 0.6.2 (2026-12-04 18:45).
@@ -591,6 +593,26 @@ honest runs, the training curve ranks the final test scores only from about
 best and worst thirds at 650k is half the final one. `tele_L3` has no 650k
 read: it was past it, and the box keeps only each run's latest checkpoint. On the box a CPU job needs `JAX_PLATFORMS=cpu`: `--jax.platform cpu`
 moves only the agent, and the Craftax env still takes ~6 GB of the GPU.
+
+`run_tele3`'s `tele_L1` crashed at start: it passed `--agent.tele.levels 1`,
+and any non-zero value builds the Telescoper, which needs 2 or more levels.
+`~/run_tele4.sh` reran it with 0. Results so far (60 worlds): `tele_L3`
+5.27 ± 0.15, `tele_L1` 6.15 ± 0.17 (5.60 ± 0.13 at its 650k read). The plain
+agent beat three levels by 0.9 at matched settings.
+
+`tele_L4` then died at its first train step three times: "Failed to launch
+CUDA graph: CUDA_ERROR_LAUNCH_FAILED" (exit 139/134), and `run_tele4` stopped
+the queue. With CUDA graphs on only for fusions and cuBLAS
+(`--xla_gpu_enable_command_buffer=FUSION,CUBLAS,CUBLASLT`) it died the same
+way; with graphs off (`--xla_gpu_enable_command_buffer=`) it trained cleanly
+in a 12-minute full-size check. Graphs change speed only, not the maths, and
+cost ~30% of the speed on the small check model. `~/run_tele5.sh` (from
+2026-12-05 22:07) runs `tele_L4` with graphs off, then `tele_L2` with graphs
+on, and needs no one watching: a CUDA-graph error, or two deaths before the
+first metrics line, moves a run to the next flag set (graphs partly off,
+then off); a crash after training started resumes from the checkpoint, up to
+3 times; a run that still fails is logged `gaveup` and the queue moves on.
+It starts `~/tele_650k.sh` for both runs and scores each finished run.
 
 Known gaps in these runs:
 - **No 5-level run.** RSSM5 would tick every 256 steps, longer than a 128-step

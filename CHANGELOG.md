@@ -11,6 +11,15 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 
 ## [Unreleased]
 
+### Fixed
+- The box queue no longer stops on a failed run (2026-12-05). `tele_L4`
+  dies at its first train step with CUDA graphs on (all of them, or fusions
+  and cuBLAS only) and trains with them off, so `~/run_tele5.sh` runs it with
+  graphs off and falls back by itself for any run that fails the same way;
+  a crash after training started resumes, a run that still fails is skipped.
+  `tele_L1` had crashed earlier because `run_tele3` passed levels 1 instead
+  of 0. Design §15 has the details and the first scores.
+
 ### Added
 - `tools/diag_probes.py` and `tools/diag_report.py`: the step-1 diagnosis
   of existing checkpoints, no training (`docs/diagnosis-step1.md`). Four
