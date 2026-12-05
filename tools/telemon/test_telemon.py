@@ -236,6 +236,13 @@ class LocalFormatting(unittest.TestCase):
         text = telemon.render_returns(d, ['tele_L3'], [], 50000)
         self.assertIn('tele_L3  not started', text)
 
+    def test_scores_name_the_650k_reads(self):
+        self.assertEqual(telemon.READ_RUNS, ['tele_L1_650k', 'tele_L4_650k', 'tele_L2_650k'])
+        d = dict(runs={'tele_L1_650k': dict(dir=False), 'tele_L1': dict(dir=False)})
+        text = telemon.render_scores(d, ['tele_L1', 'tele_L1_650k'])
+        self.assertIn('tele_L1: not started', text)
+        self.assertIn('tele_L1_650k: copied when tele_L1 passes 650k', text)
+
     def test_score_rows_combines_halves(self):
         h0 = dict(ach=[4, 6], planned=2, life=250.0, seeds=[0, 1], done=True, mtime=500.0, src='x')
         h30 = dict(ach=[5, 5], planned=2, life=270.0, seeds=[30, 31], done=True, mtime=600.0, src='y')
