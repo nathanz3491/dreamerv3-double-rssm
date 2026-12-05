@@ -12,6 +12,15 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- The design's first test queued on the box (2026-12-05): `tele_L1` (the
+  plain agent) before `tele_L4` and `tele_L2` (2 levels) after it, matched to
+  `tele_L3` and `tele_L4` in size, batch and dreams; the plain references
+  are not (`size50m`, 16 × 64, 15-step dreams). Design status and §15
+  updated; `telemon` lists both by default.
+- A 650k read of `tele_L1`, `tele_L4` and `tele_L2` (box `~/tele_650k.sh`):
+  each run's first checkpoint past 650k steps is copied to `<run>_650k` and
+  scored on 60 worlds while it trains on to 1.1M. `telemon scores` lists the
+  reads. Design §15 says why 650k is an early read, not a result.
 - `tools/telemon/` (moved here from the workspace): a read-only monitor, run
   on the Windows PC, for this family's runs on the 5090 box over `ssh`:
   `status` (queue, step, rate, ETA, GPU/RAM/disk), `returns` (matched-step

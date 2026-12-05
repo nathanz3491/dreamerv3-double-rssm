@@ -26,7 +26,10 @@ builds the whole stack (`dreamerv3/telescoper.py`; §15). On 2026-12-04 the
 user queued 3 and 4 levels on the 5090 box (`tele_L3` → `tele_L4`), ahead of
 the checks in §11 and the build order in §12: these runs are not the depth
 test, and they have no written proof. A 5-level run was planned and dropped
-before it started (§15). Not for public posts.
+before it started (§15). On 2026-12-05 the user added §12's first test
+around them: `tele_L1` (the plain agent with the same size, batch and dreams)
+before `tele_L4`, and `tele_L2` after it, so the order is L3 → L1 → L4 → L2.
+Not for public posts.
 
 ---
 
@@ -572,6 +575,23 @@ The first runs (`~/run_tele.sh` on the box, code `~/vtele`):
 A first `tele_L3` on jax 0.4.33 was stopped at step 7,770 and restarted from
 scratch on 0.6.2 (2026-12-04 18:45).
 
+On 2026-12-05 `~/run_tele3.sh` replaced the queue while `tele_L3` trained:
+L3 → `tele_L1` → `tele_L4` → `tele_L2`, same flags. `tele_L1` is
+`--agent.tele.levels 0`, the stock agent, which reads `imag_last` the same
+way. It is the one-level arm the plain references cannot be: they are
+`size50m`, 16 × 64, 15-step dreams. No run had used 2 levels alone, or the
+stock agent with these dreams, so a tiny run of each (`size1m`, on the box's
+CPU) went first: both acted and trained with finite losses.
+
+The runs still train to 1.1M, but `~/tele_650k.sh` copies each queued run's
+first checkpoint past 650k steps (`<run>_650k`) and scores it on 60 worlds
+while the run trains on: an early read, not a result. Over the 24 scored
+honest runs, the training curve ranks the final test scores only from about
+575k (rank correlation 0.48 at 650k, 0.86 at 1.1M), and the gap between the
+best and worst thirds at 650k is half the final one. `tele_L3` has no 650k
+read: it was past it, and the box keeps only each run's latest checkpoint. On the box a CPU job needs `JAX_PLATFORMS=cpu`: `--jax.platform cpu`
+moves only the agent, and the Craftax env still takes ~6 GB of the GPU.
+
 Known gaps in these runs:
 - **No 5-level run.** RSSM5 would tick every 256 steps, longer than a 128-step
   row, so no ahead/recall pair fits and it would never train (§9.3); it would
@@ -581,4 +601,5 @@ Known gaps in these runs:
 - **Lives are short** (§9.1): RSSM4 ticks about 4 times a life.
 - **One seed each, and a different batch shape and model size from the
   references**, so a score gap against `abl_plain` or `next_nomask` is not
-  evidence for depth (§12).
+  evidence for depth (§12). `tele_L1`, `tele_L2`, `tele_L3` and `tele_L4`
+  are matched in size, batch and dreams, but are still one seed each.
