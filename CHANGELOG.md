@@ -12,6 +12,15 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- `tools/diag_probes.py` and `tools/diag_report.py`: the step-1 diagnosis
+  of existing checkpoints, no training (`docs/diagnosis-step1.md`). Four
+  probes: rigged crafting (a table on the next tile and the materials in the
+  bag), the share of steps whose action changed nothing and why, a paired
+  out-of-view memory test (same final view and bag, the table seen earlier on
+  the left or right), and manager vs worker for the named-goal managers (each
+  open goal forced on the worker for one hold, against the manager's pick and
+  the goal the agent actually reached next). CPU only; loads any run the
+  pre-split code loads. `tools/test_diag_report.py` tests the tables.
 - The design's first test queued on the box (2026-12-05): `tele_L1` (the
   plain agent) before `tele_L4` and `tele_L2` (2 levels) after it, matched to
   `tele_L3` and `tele_L4` in size, batch and dreams; the plain references

@@ -159,6 +159,7 @@ version.
 python -m pytest dreamerv3/
 python -m pytest embodied/tests/test_replay.py -k save_skip
 python -m pytest tools/test_probe_stats.py tools/test_map_probe.py   # numpy only
+python -m pytest tools/test_diag_report.py                           # stdlib only
 (cd tools/telemon && python -m unittest)                             # stdlib only
 ```
 
