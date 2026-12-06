@@ -237,7 +237,7 @@ class LocalFormatting(unittest.TestCase):
         self.assertIn('tele_L3  not started', text)
 
     def test_scores_name_the_650k_reads(self):
-        self.assertEqual(telemon.READ_RUNS, ['tele_L1_650k', 'tele_L4_650k', 'tele_L2_650k'])
+        self.assertEqual(telemon.READ_RUNS, ['tele_L1_650k', 'tele_L4_650k', 'tele_L2_650k', 'tele_L5_650k'])
         d = dict(runs={'tele_L1_650k': dict(dir=False), 'tele_L1': dict(dir=False)})
         text = telemon.render_scores(d, ['tele_L1', 'tele_L1_650k'])
         self.assertIn('tele_L1: not started', text)

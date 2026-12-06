@@ -2,7 +2,8 @@
 
 Level 1 is DreamerV3: RSSM1 and the actor (AC1). Every level i >= 2 adds
 
-  RSSM_i   a deterministic GRU that ticks every ratio^(i-1) env steps on the
+  RSSM_i   a deterministic GRU that ticks every ratio^(i-1) env steps (or
+           tele.periods[i-2] when given) on the
            level below (RSSM1's projected state for i = 2, RSSM_(i-1)'s state
            above that): the last value, the window's mean and the window's
            action frequencies. Trained to predict the level below `ahead` of
@@ -113,6 +114,18 @@ class Telescoper(agentlib.Agent):
     self._ratio = int(tc.ratio)
     self._D = int(tc.deter)
     self._period = {i: self._ratio ** (i - 1) for i in self._levels}
+    periods = [int(p) for p in tc.periods if int(p) > 0]   # [0]: the default
+    if periods:
+      # Explicit tick periods for levels 2..L. Each must be a whole number of
+      # the lower level's ticks, so an upper level ticks only when the one
+      # below just ticked (_slow_step).
+      assert len(periods) == len(self._levels), (tc.periods, self._L)
+      self._period = {i: p for i, p in zip(self._levels, periods)}
+      low = 1
+      for i in self._levels:
+        assert self._period[i] > low and self._period[i] % low == 0, (
+            'each period must be a multiple of the one below', tc.periods)
+        low = self._period[i]
     self._cap = {i: int(tc.hold_ticks) * self._period[i] for i in self._levels}
     self._codes = int(tc.codes)
     self._ahead = [int(h) for h in tc.ahead]
@@ -125,15 +138,23 @@ class Telescoper(agentlib.Agent):
     self._mgr_actent = float(tc.actent)
     self._mgr_stride = int(tc.mgr_stride)
     T = int(c.batch_length)
+    # Level k's codes are changes of RSSM_(k-1), so its window scales with
+    # that level's period (RSSM1's is 1); at the default periods this is
+    # code_window * ratio^(k-2).
+    lowper = lambda k: 1 if k == 2 else self._period[k - 1]
     self._window = {
-        k: min(int(tc.code_window) * self._ratio ** (k - 2), T - 1)
-        for k in self._levels}
+        k: min(int(tc.code_window) * lowper(k), T - 1) for k in self._levels}
     for i in self._levels:
       assert T % self._period[i] == 0 or self._period[i] > T, (
           'every tick period must divide batch_length or exceed it')
       # Step counts live in the bf16 carry, exact only up to 256: a longer
       # window would never close.
       assert self._period[i] <= 256, 'at ratio 4, at most 5 levels'
+      # A level trains on pairs of its own ticks in one replay row (the slim
+      # targets below); with no pair it would never learn.
+      assert self._period[i] * min(self._ahead) < T, (
+          f'level {i} ticks every {self._period[i]} steps: batch_length {T} '
+          'holds no ahead/recall pair, so it would never train')
 
     vec = lambda n: elements.Space(np.float32, (n,))
     self.slow, self.shead, self.gnet, self.gbook, self.mgr = {}, {}, {}, {}, {}
@@ -276,7 +297,7 @@ class Telescoper(agentlib.Agent):
     feat1 (B, F) is RSSM1's state after this step's update (stop-gradient),
     act1h (B, A) the one-hot action that led to it, reset (B,) the episode
     start. Level i accumulates its input and, when its window of
-    ratio^(i-1) steps (counted from the episode start) is in, ticks once; the
+    period[i] steps (counted from the episode start) is in, ticks once; the
     state every step reads is the last closed window, possibly including the
     step itself. Level i+1 takes level i's state right after that update, so
     whenever level i+1 ticks every level below has just ticked too. Returns
@@ -290,7 +311,7 @@ class Telescoper(agentlib.Agent):
       per = float(self._period[i])
       prev = jnp.where(reset[:, None], 0.0, f32(c[f'deter{i}']))
       # The window mean is over the lower level's states, one term per lower
-      # tick (at most 4): a held state is not counted again every step, and
+      # tick (4 at ratio 4): a held state is not counted again every step, and
       # the bf16 sum stays short (a 256-step sum would round small inputs
       # away).
       xsum = f32(c[f'xsum{i}']) * keep + x * add

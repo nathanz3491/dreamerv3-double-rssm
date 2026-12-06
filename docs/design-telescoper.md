@@ -22,15 +22,18 @@ bracketed by model size, so that a deeper model cannot win by being bigger
 with the upper world models ticking inside the dream; §3).
 
 **Status: in code at any depth; `tele_L3` and `tele_L1` scored, `tele_L4`
-training, then `tele_L2` (2026-12-05).** So far the plain agent beats three
-levels at matched settings, 6.15 vs 5.27 (§15). `--agent.tele.levels L`
+training, then `tele_L2`, then `tele_L5` (level 5 every 128 steps;
+2026-12-06).** So far the plain agent beats three levels at matched
+settings, 6.15 vs 5.27 (§15). `--agent.tele.levels L`
 builds the whole stack (`dreamerv3/telescoper.py`; §15). On 2026-12-04 the
 user queued 3 and 4 levels on the 5090 box (`tele_L3` → `tele_L4`), ahead of
 the checks in §11 and the build order in §12: these runs are not the depth
-test, and they have no written proof. A 5-level run was planned and dropped
-before it started (§15). On 2026-12-05 the user added §12's first test
-around them: `tele_L1` (the plain agent with the same size, batch and dreams)
-before `tele_L4`, and `tele_L2` after it, so the order is L3 → L1 → L4 → L2.
+test, and they have no written proof. A 5-level run at 256-step ticks was
+planned and dropped before it started (§15). On 2026-12-05 the user added
+§12's first test around them: `tele_L1` (the plain agent with the same size,
+batch and dreams) before `tele_L4`, and `tele_L2` after it, so the order is
+L3 → L1 → L4 → L2. On 2026-12-06 the user added `tele_L5` last, with level 5
+at 128-step ticks and 256-step rows (§15).
 Not for public posts.
 
 ---
@@ -614,12 +617,25 @@ then off); a crash after training started resumes from the checkpoint, up to
 3 times; a run that still fails is logged `gaveup` and the queue moves on.
 It starts `~/tele_650k.sh` for both runs and scores each finished run.
 
+On 2026-12-06 the user added `tele_L5`, with level 5 ticking every 128 steps
+(2 of level 4's ticks) instead of 256: `--agent.tele.periods 4,16,64,128`. A
+level trains on pairs of its own ticks inside one replay row, and the code
+skips any pair at least a row apart, so 128-step ticks in 128-step rows would
+leave RSSM5 untrained (the 256-step plan had the same flaw). `tele_L5`
+therefore uses 4 × 256 rows (the same 1,024 steps an update) and
+`imag_last 64` (the same 256 dreams), and it is not matched to `tele_L1`–`L4`
+in row length: longer rows also give RSSM4 4 ticks a row instead of 2. RSSM5
+gets a pair only from rows covering steps 128 and 256 of one life (lives
+average ~280 steps), and it never ticks inside a 72-step dream. The code now
+refuses any level whose period leaves no pair in a row. `~/run_tele6.sh`
+(code `~/vtele5`) waits for `run_tele5` to finish training `tele_L2`, then
+trains and scores `tele_L5` by the same unattended rules, with a 650k read
+(`~/tele_650k2.sh`). Expected ~30 GPU-hours.
+
 Known gaps in these runs:
-- **No 5-level run.** RSSM5 would tick every 256 steps, longer than a 128-step
-  row, so no ahead/recall pair fits and it would never train (§9.3); it would
-  also tick about once a life. Dropped until level 5 has a way to learn, such
-  as per-level training sequences or longer rows.
-- **RSSM4 gets only the 1-tick target** (2 ticks a row).
+- **The 5-level run has a different row length** (above), so `tele_L5` vs
+  `tele_L4` mixes depth with row length.
+- **RSSM4 gets only the 1-tick target** (2 ticks a row; 4 in `tele_L5`).
 - **Lives are short** (§9.1): RSSM4 ticks about 4 times a life.
 - **One seed each, and a different batch shape and model size from the
   references**, so a score gap against `abl_plain` or `next_nomask` is not

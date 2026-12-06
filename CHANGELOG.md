@@ -11,6 +11,17 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 
 ## [Unreleased]
 
+### Added
+- `--agent.tele.periods`: explicit tick periods for levels 2..L, each a
+  multiple of the one below (`[0]`, the default, keeps ratio^(i-1)). Level
+  k's code window now scales with RSSM_(k-1)'s period (unchanged at the
+  default periods). The Telescoper refuses a level whose period leaves no
+  ahead/recall pair in one replay row, since it would never train. Queued
+  on the box (2026-12-06, after `tele_L2`): `tele_L5` with periods
+  4,16,64,128 on 4 × 256 rows (`~/run_tele6.sh`, code `~/vtele5`); design
+  §15 says why the rows must be 256 long. A unit test covers a level 5 at
+  128 steps; `telemon` lists `tele_L5` and its 650k read.
+
 ### Fixed
 - The box queue no longer stops on a failed run (2026-12-05). `tele_L4`
   dies at its first train step with CUDA graphs on (all of them, or fusions

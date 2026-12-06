@@ -27,8 +27,8 @@ import sys
 import time
 
 HOST = os.environ.get('TELEMON_HOST', 'SummerSchool')
-QUEUE_RUNS = ['tele_L3', 'tele_L1', 'tele_L4', 'tele_L2']   # what the queue trains, in order
-# ~/tele_650k.sh copies these runs' first checkpoint past 650k steps to
+QUEUE_RUNS = ['tele_L3', 'tele_L1', 'tele_L4', 'tele_L2', 'tele_L5']   # what the queue trains, in order
+# ~/tele_650k.sh (~/tele_650k2.sh for tele_L5) copies these runs' first checkpoint past 650k steps to
 # <run>_650k and scores it while they train on (tele_L3 was already past it).
 READ_SUFFIX = '_650k'
 READ_RUNS = [r + READ_SUFFIX for r in QUEUE_RUNS if r != 'tele_L3']
