@@ -6,10 +6,13 @@
 > [`docs/design-telescoper.md`](docs/design-telescoper.md); proofs:
 > [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md); prior art (Hieros
 > already stacks world models this way):
-> [`docs/prior-art-check.md`](docs/prior-art-check.md). In code so far:
-> the first proof check's probe (`tools/map_probe.py`) and 72-step dreams with
-> RSSM-2 ticking inside them (`agent.mapmodel.imag_tick`, off by default; see
-> [Run](#run)). Nothing above level 2 is in code.
+> [`docs/prior-art-check.md`](docs/prior-art-check.md). In code: the
+> Telescoper at any depth (`--agent.tele.levels L`, `--agent.tele.periods`;
+> `dreamerv3/telescoper.py`), the first proof check's probe
+> (`tools/map_probe.py`) and 72-step dreams with RSSM-2 ticking inside them
+> (`agent.mapmodel.imag_tick`, off by default; see [Run](#run)). Planned, not
+> built: `tele_L2` trained on 25% frontier-marked `tele_L1` data,
+> [`docs/design-borrowed-frontier.md`](docs/design-borrowed-frontier.md).
 
 A two-level agent on top of [DreamerV3][upstream] for symbolic
 [Craftax][craftax]: a **manager** picks a goal, the **actor** pursues it, and

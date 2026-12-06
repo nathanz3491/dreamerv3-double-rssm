@@ -12,6 +12,16 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- `docs/design-borrowed-frontier.md`: design and proof for the user's
+  "75% teleL2's observations, 25% teleL1 data chosen by the frontier marker"
+  (2026-12-06). Two of every 8 batch rows come from `tele_L1` windows at
+  progress levels `tele_L2` rarely reaches; a plain-agent control gets the
+  same mix; the borrowed steps count toward the budget and are reported
+  apart. Theorem B gives when replacing 2 of 8 rows raises the one-step Adam
+  gain. One assumption checked on old replay: the share is always fillable,
+  but from about 379 windows, so level-first sampling would replay level
+  10's two windows ~136,000 times each; the design samples uniformly over
+  windows. Not built; gated on the measurements in §8.
 - `--agent.tele.periods`: explicit tick periods for levels 2..L, each a
   multiple of the one below (`[0]`, the default, keeps ratio^(i-1)). Level
   k's code window now scales with RSSM_(k-1)'s period (unchanged at the
