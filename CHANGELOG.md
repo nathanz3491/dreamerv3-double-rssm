@@ -26,9 +26,10 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
   multiple of the one below (`[0]`, the default, keeps ratio^(i-1)). Level
   k's code window now scales with RSSM_(k-1)'s period (unchanged at the
   default periods). The Telescoper refuses a level whose period leaves no
-  ahead/recall pair in one replay row, since it would never train. Queued
-  on the box (2026-12-06, after `tele_L2`): `tele_L5` with periods
-  4,16,64,128 on 4 × 256 rows (`~/run_tele6.sh`, code `~/vtele5`); design
+  ahead/recall pair in one replay row, since it would never train. Ready on
+  the box but not started (2026-12-06; it would run after `tele_L2`):
+  `tele_L5` with periods 4,16,64,128 on 4 × 256 rows (code `~/vtele5`,
+  queue script `run_tele6.sh` not yet uploaded); design
   §15 says why the rows must be 256 long. A unit test covers a level 5 at
   128 steps; `telemon` lists `tele_L5` and its 650k read.
 

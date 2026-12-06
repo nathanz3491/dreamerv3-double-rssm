@@ -22,8 +22,8 @@ bracketed by model size, so that a deeper model cannot win by being bigger
 with the upper world models ticking inside the dream; §3).
 
 **Status: in code at any depth; `tele_L3` and `tele_L1` scored, `tele_L4`
-training, then `tele_L2`, then `tele_L5` (level 5 every 128 steps;
-2026-12-06).** So far the plain agent beats three levels at matched
+training, then `tele_L2`; `tele_L5` (level 5 every 128 steps) built and
+tested, not started (2026-12-06).** So far the plain agent beats three levels at matched
 settings, 6.15 vs 5.27 (§15). `--agent.tele.levels L`
 builds the whole stack (`dreamerv3/telescoper.py`; §15). On 2026-12-04 the
 user queued 3 and 4 levels on the 5090 box (`tele_L3` → `tele_L4`), ahead of
@@ -627,10 +627,13 @@ therefore uses 4 × 256 rows (the same 1,024 steps an update) and
 in row length: longer rows also give RSSM4 4 ticks a row instead of 2. RSSM5
 gets a pair only from rows covering steps 128 and 256 of one life (lives
 average ~280 steps), and it never ticks inside a 72-step dream. The code now
-refuses any level whose period leaves no pair in a row. `~/run_tele6.sh`
-(code `~/vtele5`) waits for `run_tele5` to finish training `tele_L2`, then
-trains and scores `tele_L5` by the same unattended rules, with a 650k read
-(`~/tele_650k2.sh`). Expected ~30 GPU-hours.
+refuses any level whose period leaves no pair in a row. The code is on the
+box as `~/vtele5`. A queue script, `run_tele6.sh`, is written but not
+started: it would wait for `run_tele5` to finish training `tele_L2`, then
+train and score `tele_L5` by the same unattended rules, with a 650k read
+(`tele_650k2.sh`). It is held while the user weighs pretraining and the
+borrowed-data design (`docs/design-borrowed-frontier.md`). Expected ~30
+GPU-hours.
 
 Known gaps in these runs:
 - **The 5-level run has a different row length** (above), so `tele_L5` vs
