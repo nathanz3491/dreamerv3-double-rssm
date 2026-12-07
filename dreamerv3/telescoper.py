@@ -398,10 +398,13 @@ class Telescoper(agentlib.Agent):
     sc, closed = self._slow_step(tc, feat1, act1h, reset)
     new = {**tc, **sc}
     goals, phases, upper = {}, {}, None
+    seen = {}
     for i in reversed(self._levels):      # top-down: the cascade
       low = self._low(i, feat1, sc)
-      _, hit = self._progress(i, low, tc[f'gstart{i}'], tc[f'goal{i}'])
+      prog, hit = self._progress(i, low, tc[f'gstart{i}'], tc[f'goal{i}'])
       hit = hit & (tc[f'gphase{i}'] > 0) & self._moved(i, closed)
+      seen[i] = (low, prog, hit, jnp.linalg.norm(
+          low - f32(tc[f'gstart{i}']), axis=-1))
       decide = reset | hit | (tc[f'gphase{i}'] >= self._cap[i])
       if upper is not None:
         decide = decide | upper
@@ -422,6 +425,12 @@ class Telescoper(agentlib.Agent):
         dict(obs=obs, carry=carry, tokens=tokens, feat=feat, act=act)))
     if mode == 'probe':
       out['policy_prob'] = jax.nn.softmax(policy['action'].logits, -1)
+      # What each level's reach test saw (tools/gate_probe.py): the state it
+      # measures, the cosine to the held goal, the hit, and how far the state
+      # had moved since the goal was set.
+      for i, (low, prog, hit, size) in seen.items():
+        out[f'low{i}'], out[f'gprog{i}'] = low, prog
+        out[f'ghit{i}'], out[f'gsize{i}'] = f32(hit), size
     for i in self._levels:
       out[f'goal{i}'] = goals[i]
       out[f'gphase{i}'] = phases[i]
