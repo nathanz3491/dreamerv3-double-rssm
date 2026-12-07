@@ -725,6 +725,11 @@ class Telescoper(agentlib.Agent):
     for k in self._levels:
       metrics[f'tele/reach{k}'] = hits[k].sum(1).mean()
       metrics[f'tele/goal_rew{k}'] = grew[k].mean()
+    # Only tools/mg_measure.py sets _mg_capture; training never does.
+    mg = None
+    if getattr(self, '_mg_capture', False):
+      mg = self._mg_terms(
+          inp, goals, phases, imgact, imgout, con, value, grew, hits)
 
     # Managers: at every mgr_stride-th dreamed state, AC_i scores each code c
     # as if set now: Q_i(c) = V_game(g_i = c) + w * V_goal(i+1)(g_i = c),
@@ -802,4 +807,42 @@ class Telescoper(agentlib.Agent):
     carry = (enc_carry, dyn_carry, dec_carry, tc)
     entries = (enc_entries, dyn_entries, dec_entries, tele_entries)
     outs = {'tokens': tokens, 'repfeat': repfeat, 'losses': losses}
+    if mg is not None:
+      outs['mg'] = mg
     return loss, (carry, entries, outs, metrics)
+
+  def _mg_terms(self, inp, goals, phases, imgact, imgout, con, value, grew,
+                hits):
+    """The worker's dreamed advantage split by reward, for measurement M-G.
+
+    docs/design-gated-goals.md, Lemma S. The actor loss weighs log pi by
+    c_game + c_free + c_rest: c_free is the goal stream's share from reach
+    bonuses on hits one step after the goal was set (what the minimum hold
+    removes), c_rest the rest of the goal stream. The lambda-return is linear
+    in the rewards, so the split is exact. The stored normalisers are read,
+    not updated.
+    """
+    disc = 1 if self.config.contdisc else 1 - 1 / self.config.horizon
+    lam = self.config.imag_loss.lam
+    con = f32(con)
+    last, term = jnp.zeros_like(con), 1 - con
+    lret = lambda r, v: agentlib.lambda_return(last, term, r, v, v, disc, lam)
+    rn, vn, _ = self.gnorms[2]
+    voff, vscale = vn.stats()
+    val = f32(value['goal2'].pred()) * vscale + voff
+    fresh = jnp.concatenate([
+        jnp.zeros_like(hits[2][:, :1]), f32(phases[2][:, :-1] == 0)], 1)
+    free = self._reach_bonus * f32(hits[2]) * fresh
+    r_all = lret(f32(grew[2]), val)
+    r_rest = lret(f32(grew[2]) - free, val)
+    r_free = lret(free, jnp.zeros_like(val))
+    _, scale = rn(r_all, False)
+    w = self._goal_weight
+    gvoff, gvscale = self.valnorm.stats()
+    gval = f32(value['game'].pred()) * gvscale + gvoff
+    return dict(
+        x=self._act_in(inp, goals[2], phases[2]), act=imgact,
+        weight=imgout['weight'],
+        c_game=(imgout['ret/game'] - gval[:, :-1]) / imgout['rscale/game'],
+        c_free=w * r_free / scale, c_rest=w * (r_rest - val[:, :-1]) / scale,
+        r_all=r_all, r_rest=r_rest, free=free.sum(1), hits=f32(hits[2]).sum(1))
