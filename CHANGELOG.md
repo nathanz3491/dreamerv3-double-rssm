@@ -12,6 +12,47 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- Telescoper depth results in `docs/design-telescoper.md` §15 (2026-12-07):
+  at matched size, batch and dreams the plain agent (`tele_L1`, 6.15) beats
+  2, 3 and 4 levels (5.65, 5.27, 5.63; one seed each, 60 worlds).
+- `tools/mgr_readout.py`: the managers' real-play picks from replay (goal
+  segments, how they end, code vs state/action/outcome mutual information
+  against a shuffled null, achievements per 100 steps by code). On
+  `tele_L2`–`tele_L4` the picks depend on state and steer the worker, but
+  they don't favour the codes that lead to achievements (Q is flat), and the
+  goals that get reached are the cheap ones (design §15).
+- `docs/design-gated-goals.md`: design and proof for the user's two gates
+  on the Telescoper's goal codes (2026-12-07). Codes learn only from clips
+  with more achievements than the agent's running average (the encoder
+  still learns from every clip), and a goal can't count as reached before 2
+  ticks. Theorem G gives the hold's one-step gain,
+  w[(κ−1)a_rest − a_free], so the hold alone can hurt when the remaining
+  goal credit points against the game. Proposition C: gated codes point
+  only along achievement changes. Checked on old data: clip supply
+  (`tools/gate_supply.py`; 95–131 gated clips a batch at level 2, 2–3 at
+  level 4) and clustering by type (`tools/ach_clusters.py`; wake-up, drink
+  and plant separate, wood, table and sapling don't). Not built; gated on
+  measurement M-G.
+- `tools/mg_measure.py`, measurement M-G of the gated-goals design: the
+  worker's dreamed actor gradient split into game, free-hit and other goal
+  credit (Telescoper loss, `_mg_capture`, set only by this tool), projected
+  through Adam's preconditioner onto a REINFORCE estimate of the game
+  gradient from real lives, with the critic as baseline. `gate_probe` now
+  also records the slow levels' states, for that critic. Run on `tele_L2`
+  final and 650k (120k real steps, 512 dream batches each): inconclusive.
+  The dreamed gradients settle, but the game stream's own projection, the
+  sanity check, is not positive (−1.81 ± 3.34, 3.48 ± 2.18). κ is
+  1.01–1.04, so the hold's one-step effect is about −a_free (design §7).
+- `tools/gate_probe.py` and Telescoper `probe`-mode outputs (each level's
+  measured state, reach cosine, hit, and change size since the goal was
+  set): calibrates a size gate on the reach test. Size does not mark
+  achievements (AUC 0.32–0.62 at equal spans); idle hits are one-step hits.
+  A minimum hold of 2 steps at level 2 blocks 91–96% of idle hits and 0–8.5%
+  of achievement hits (design §15).
+- `tools/code_words.py`: puts words to each goal code from replay (state at
+  the pick, inventory and vitals change over the goal, action lift,
+  achievements). The codes fall into idle, sleep, fresh-near-trees and
+  hungry-at-night; none leads to eating, drinking or stone (design §15).
 - `docs/design-borrowed-frontier.md`: design and proof for the user's
   "75% teleL2's observations, 25% teleL1 data chosen by the frontier marker"
   (2026-12-06). Two of every 8 batch rows come from `tele_L1` windows at

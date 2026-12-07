@@ -12,7 +12,10 @@
 > (`tools/map_probe.py`) and 72-step dreams with RSSM-2 ticking inside them
 > (`agent.mapmodel.imag_tick`, off by default; see [Run](#run)). Planned, not
 > built: `tele_L2` trained on 25% frontier-marked `tele_L1` data,
-> [`docs/design-borrowed-frontier.md`](docs/design-borrowed-frontier.md).
+> [`docs/design-borrowed-frontier.md`](docs/design-borrowed-frontier.md);
+> two gates on the goal codes (codes learn only from achievement clips, and
+> a goal can't be reached before 2 ticks),
+> [`docs/design-gated-goals.md`](docs/design-gated-goals.md).
 
 A two-level agent on top of [DreamerV3][upstream] for symbolic
 [Craftax][craftax]: a **manager** picks a goal, the **actor** pursues it, and
