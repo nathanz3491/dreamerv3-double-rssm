@@ -1,10 +1,12 @@
 # Two gates for goal codes (achievement clips and a minimum hold): design and proof
 
 **Status (2026-12-07): designed, not built, not run; measurement M-G ran
-and was inconclusive (§7).** Branch `family/v-telescoper`. It fixes the two faults that design-telescoper.md §15
+twice, the second time with 10× the real games, and could not decide
+(§7).** Branch `family/v-telescoper`. It fixes the two faults that design-telescoper.md §15
 found in the Telescoper's goals: the 16 codes describe common changes, not
 useful ones, and many goals count as reached after a single step, with
-nothing done. The run waits on the measurement in §7. Not for public posts.
+nothing done. Since M-G cannot decide, running it means running with the
+hold's safety unchecked; that is the user's call. Not for public posts.
 
 ---
 
@@ -334,7 +336,7 @@ takes the same 2-tick rule.
 
 | # | What | Data | Status |
 |---|---|---|---|
-| M-G | $a_{\rm free}$, $a_{\rm rest}$ and $\kappa$ for today's codes: split the dreamed goal reward into hits within one tick and the rest, compute each part's actor gradient through the real sampler and loss, and project it on an independent estimate of $\nabla J$ (projected REINFORCE on fresh real episodes, as in proofs-frontier M3a) | `tele_L2_650k`, `tele_L2` final | run 2026-12-07 (`tools/mg_measure.py`): **inconclusive**, the sanity check failed (below) |
+| M-G | $a_{\rm free}$, $a_{\rm rest}$ and $\kappa$ for today's codes: split the dreamed goal reward into hits within one tick and the rest, compute each part's actor gradient through the real sampler and loss, and project it on an independent estimate of $\nabla J$ (projected REINFORCE on fresh real episodes, as in proofs-frontier M3a) | `tele_L2_650k`, `tele_L2` final | run 2026-12-07 (`tools/mg_measure.py`), then again with 10× the real games: **cannot decide**, the sanity check failed both times (below) |
 
 **How `tools/mg_measure.py` measures it.**
 1. **Dreamed gradients.** On 512 replay batches of 8 × 129 steps, the loss
@@ -347,8 +349,10 @@ takes the same 2-tick rule.
    shows how settled each gradient is.
 2. **Adam's preconditioner.** $P=1/\sqrt{\hat\nu}$, read from the
    checkpoint's optimizer state.
-3. **The game gradient, from real play.** 120,000 fresh steps with the same
-   checkpoint (`tools/gate_probe.py`, about 430 lives). Per life,
+3. **The game gradient, from real play.** Fresh lives with the same
+   checkpoint: 120,000 steps recorded by `tools/gate_probe.py` (about 430
+   lives) in the first run, 1.2M steps played on the GPU by `--play`, 64
+   games at once (about 4,300 lives), in the second. Per life,
    $g_l=\nabla\sum_t(G_t-V(s_t))\log\pi(a_t|x_t)$, where $G_t$ is the
    unshaped reward still to come in that life and $V$ the critic's game
    value, a baseline that does not depend on the action.
@@ -363,44 +367,48 @@ step 666,840. A row starts from a zero state (the stored replay context is
 not on disk), and dreams start in its last 32 steps, after 96 steps of
 warm-up.
 
-**Result (2026-12-07): inconclusive; the sanity check failed.**
+**Result (2026-12-07): M-G cannot decide; the sanity check failed in both
+runs.** The first run (CPU, about 430 lives per checkpoint) was too noisy.
+The second played 10× the real games on the GPU (1.2M steps, about 4,300
+lives per checkpoint, 1 h 43 min for both) with the same 512 dream batches.
 
-| | `tele_L2` final | `tele_L2_650k` |
-|---|---|---|
-| real play | 119,856 steps, 426 lives | 119,795 steps, 435 lives |
-| free hits per dream (of all hits) | 0.39 of 1.62 (24%) | 0.79 of 2.92 (27%) |
-| dreamed gradients settled? cosine of halves, game / free / rest | 0.75 / 0.82 / 0.93 | 0.75 / 0.80 / 0.78 |
-| κ | 1.014 | 1.036 |
-| **$a_{\rm game}$ (sanity: must be > 0)** | **−1.81 ± 3.34** | **3.48 ± 2.18** |
-| $a_{\rm free}$ | −0.71 ± 0.45 | 0.15 ± 1.37 |
-| $a_{\rm rest}$ | 3.08 ± 3.27 | −4.17 ± 1.85 |
-| Theorem G, $(\kappa-1)a_{\rm rest}-a_{\rm free}$ | 0.75 ± 0.46 | −0.30 ± 1.41 |
+| | `tele_L2` final, 1× | `tele_L2` final, 10× | `tele_L2_650k`, 1× | `tele_L2_650k`, 10× |
+|---|---|---|---|---|
+| real play | 119,856 steps, 426 lives | 1,189,383 steps, 4,303 lives | 119,795 steps, 435 lives | 1,188,567 steps, 4,326 lives |
+| free hits per dream (of all hits) | 0.39 of 1.62 (24%) | same | 0.79 of 2.92 (27%) | same |
+| dreamed gradients settled? cosine of halves, game / free / rest | 0.75 / 0.82 / 0.93 | 0.78 / 0.80 / 0.93 | 0.75 / 0.80 / 0.78 | 0.70 / 0.83 / 0.86 |
+| κ | 1.014 | 1.013 | 1.036 | 1.034 |
+| **$a_{\rm game}$ (sanity: must be > 0)** | **−1.81 ± 3.34** | **−0.87 ± 1.21** | **3.48 ± 2.18** | **−1.16 ± 0.71** |
+| $a_{\rm free}$ | −0.71 ± 0.45 | 0.12 ± 0.14 | 0.15 ± 1.37 | −0.30 ± 0.40 |
+| $a_{\rm rest}$ | 3.08 ± 3.27 | 0.70 ± 1.09 | −4.17 ± 1.85 | 1.09 ± 0.65 |
+| Theorem G, $(\kappa-1)a_{\rm rest}-a_{\rm free}$ | 0.75 ± 0.46 | −0.11 ± 0.14 | −0.30 ± 1.41 | 0.34 ± 0.42 |
 
 (± is one standard error, clustered by life.)
 
 - **The dreamed side is fine.** 512 batches settle every gradient (half
-  cosines 0.75–0.93).
-- **The real-play side is too noisy.** $a_{\rm game}$ is not positive at
-  either checkpoint: −0.5 standard errors at the end, +1.6 at 650k. The
-  game estimate cannot confirm even the game stream's own direction, so it
-  cannot judge $a_{\rm free}$. The decision rule is not met: neither
-  checkpoint has $a_{\rm free}$'s interval clear of positive values. The
-  result is not evidence that free hits help.
-- **κ is close to 1** (1.01–1.04). Removing free bonuses barely narrows the
-  goal-return spread, so Theorem G reduces to about $-a_{\rm free}$. The
-  hold's one-step effect is whatever the free credit does, nothing more.
-- **Leanings, not findings:**
-  - $a_{\rm free}$ leans negative at the end (−1.6 SE), which would favour
-    the hold.
-  - $a_{\rm rest}$ is negative at 650k (−2.3 SE), which would mean today's
-    remaining goal credit works against score, as §15 suspected.
-  - Neither is safe to lean on while $a_{\rm game}$ fails.
-- **What would settle it:** about 4× as many real lives, roughly 480k steps
-  per checkpoint, to halve the standard errors. That is about 4.5 h on the
-  box's CPU, or less with many games played at once. A negative
-  $a_{\rm game}$ at the end could also be bias, not noise: the dreamed game
-  gradient may not follow the real one (proofs-frontier Lemma 3). More
-  lives would tell the two apart.
+  cosines 0.70–0.93).
+- **10× the games cut the errors by 2.8–3.4×**, close to the expected
+  $\sqrt{10}\approx3.2$. The estimator's noise behaves as it should.
+- **The first run's leanings were noise.** $a_{\rm free}$ at the end went
+  from −1.6 SE to +0.9 SE; $a_{\rm rest}$ at 650k went from −2.3 SE to
+  +1.7 SE.
+- **$a_{\rm game}$ is still not positive, and now leans the wrong way:**
+  −0.7 SE at the end, −1.6 SE at 650k, about −1.8 SE taken together. With
+  more games it moved away from positive, not toward it. So this is
+  probably not noise. Either the dreamed game gradient does not point where
+  real play's score gradient points at these checkpoints (bias,
+  proofs-frontier Lemma 3), or the true gradient is too small to see near
+  where training stopped. More real games will not fix either.
+- **The decision rule is not met.** $a_{\rm free}$'s interval is not clear
+  of positive values at either checkpoint (95%: −0.15 to 0.39 at the end,
+  −1.09 to 0.49 at 650k). Nothing here says the free credit helps score
+  either.
+- **κ is close to 1** (1.01–1.03), confirmed. Theorem G reduces to about
+  $-a_{\rm free}$: the hold's one-step effect is whatever the free credit
+  does, nothing more.
+- **What M-G can still say:** nothing about the sign of the hold's effect.
+  Projection on real-play REINFORCE is the wrong tool for these
+  checkpoints; whether the hold is safe has to be learned from a run.
 
 **Decision rule.** `tele_L2_gated` runs when M-G gives $a_{\rm free}\le0$,
 with its confidence interval clear of positive values, at both checkpoints.

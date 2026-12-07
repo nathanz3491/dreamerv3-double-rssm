@@ -40,9 +40,13 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
   gradient from real lives, with the critic as baseline. `gate_probe` now
   also records the slow levels' states, for that critic. Run on `tele_L2`
   final and 650k (120k real steps, 512 dream batches each): inconclusive.
-  The dreamed gradients settle, but the game stream's own projection, the
-  sanity check, is not positive (−1.81 ± 3.34, 3.48 ± 2.18). κ is
-  1.01–1.04, so the hold's one-step effect is about −a_free (design §7).
+  `--play` plays the real lives itself, many games at once on the GPU;
+  rerun with 1.2M real steps per checkpoint (about 4,300 lives), errors
+  fell about 3×, and the sanity check, the game stream's own projection,
+  still is not positive: −0.87 ± 1.21 and −1.16 ± 0.71, leaning the wrong
+  way. M-G cannot decide whether the hold is safe; a_free is
+  0.12 ± 0.14 and −0.30 ± 0.40. κ is 1.01–1.03, so the hold's one-step
+  effect is about −a_free (design §7).
 - `tools/gate_probe.py` and Telescoper `probe`-mode outputs (each level's
   measured state, reach cosine, hit, and change size since the goal was
   set): calibrates a size gate on the reach test. Size does not mark
