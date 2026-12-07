@@ -21,10 +21,10 @@ bracketed by model size, so that a deeper model cannot win by being bigger
 (§12). Draft 2 settled the clock ratio (r = 4) and the dream length (72 steps,
 with the upper world models ticking inside the dream; §3).
 
-**Status: in code at any depth; `tele_L3` and `tele_L1` scored, `tele_L4`
-training, then `tele_L2`; `tele_L5` (level 5 every 128 steps) built and
-tested, not started (2026-12-06).** So far the plain agent beats three levels at matched
-settings, 6.15 vs 5.27 (§15). `--agent.tele.levels L`
+**Status: in code at any depth; `tele_L1`–`tele_L4` trained and scored
+(2026-12-07); `tele_L5` (level 5 every 128 steps) built and tested, not
+started.** The plain agent beats every depth at matched settings: 6.15 vs
+5.65 (2 levels), 5.27 (3) and 5.63 (4) (§15). `--agent.tele.levels L`
 builds the whole stack (`dreamerv3/telescoper.py`; §15). On 2026-12-04 the
 user queued 3 and 4 levels on the 5090 box (`tele_L3` → `tele_L4`), ahead of
 the checks in §11 and the build order in §12: these runs are not the depth
@@ -634,6 +634,132 @@ train and score `tele_L5` by the same unattended rules, with a 650k read
 (`tele_650k2.sh`). It is held while the user weighs pretraining and the
 borrowed-data design (`docs/design-borrowed-frontier.md`). Expected ~30
 GPU-hours.
+
+`run_tele5` finished on 2026-12-07 at 13:06 with no crash after the flag
+change. Final scores, 60 worlds, one seed each:
+
+| run | levels | 1.1M | 650k read |
+|---|---|---|---|
+| `tele_L1` | 1 (plain) | **6.15 ± 0.17** | 5.60 ± 0.13 |
+| `tele_L2` | 2 | 5.65 ± 0.15 | 5.42 ± 0.12 |
+| `tele_L3` | 3 | 5.27 ± 0.15 | — |
+| `tele_L4` | 4 | 5.63 ± 0.12 | 4.95 ± 0.17 |
+
+Every depth scores below the plain agent, and the order of L2–L4 does not
+follow depth. One-seed gaps under ~1.1 are within run-to-run noise, so no
+single gap is evidence by itself. What is consistent is the direction: 3 of 3
+deeper runs land below L1.
+
+**What the managers do** (`tools/mgr_readout.py` on the three runs' full
+replay, 2026-12-07; numbers are the last quarter unless a range is given).
+The hierarchy is wired: every number below is far above its shuffled-code
+null.
+- **Picks depend on the state:** MI(code; achievements so far) 0.14–0.45
+  bits (null ≤ 0.04). A lower manager follows the goal above it (0.15–0.26
+  bits).
+- **The worker follows the code:** MI(code; action) 0.07–0.11 bits a step
+  at level 2. This falls over training at every level: level 2 from
+  0.13–0.16 in the first quarter, level 3 from 0.06–0.09 to 0.03–0.04,
+  level 4 from 0.086 to 0.018.
+- **Codes differ in what they lead to:** achievements per 100 steps range
+  from 0.34 to 3.40 across a run's most-picked codes.
+- **The most-picked codes are not the productive ones,** though mostly
+  because of when they are picked (see "What the codes mean" below). In
+  `tele_L2` the most-picked code (27% of picks) runs at 0.95 per 100 steps
+  against 1.89 overall. `tele_L3`'s level 3 gives 43% of its picks to a code
+  at 1.45 against 1.83, while its 3.0–3.4 codes get 5–7% each. In `tele_L4`,
+  level 2 collapsed onto one average code (63% of picks).
+- **The manager's Q barely separates codes:** a spread of 0.004–0.007 in
+  return-spread units, against the worker's action advantages of ~0.053.
+  Its entropy is still low (0.45–1.0 nats of 2.77) because the entropy
+  bonus is 1e-3, so the softmax sharpens on differences that small.
+- **Goals mostly time out or get cut:** level 2 ends by a hit 35–40% of the
+  time, by the 16-step cap 42–56%, and by the level above 26% (3 and 4
+  levels).
+- **Reached goals are the cheap ones:** they last 2.6–3.4 steps, and at
+  levels 2–3 they yield 1.3–1.6 achievements per 100 steps against 2.0–2.2
+  for goals that time out. Each run has an "instant" code, reached ≥ 90% of
+  the time in under 2 steps, which pays the worker the reach bonus for
+  nearly nothing.
+- **Level 4 is one goal per life:** segments average 137 steps and half
+  end at death.
+
+The codes are state-dependent rather than random, and the worker does
+follow them. But the managers can't tell good codes from bad (flat Q), so
+part of the worker's effort goes to goals that are no better than average
+and are often trivially reached, for `goal_weight` 0.5 of its signal. That
+fits every depth scoring below the plain agent. It is a reading of one seed
+per depth, not a proof. The code-vs-outcome numbers are not causal either:
+codes are picked in situations (one is mostly picked asleep), and those
+situations drive the achievement rate.
+
+**What the codes mean.** `tools/code_words.py` describes each run's
+most-picked codes from the last quarter of replay: the state when a code is
+picked, what changes while it is the goal, and the worker's actions against
+the level's average. The codes fall into four kinds, and they name
+situations more than tasks:
+- **Idle**: `tele_L2` code 9, `tele_L3` code 10, `tele_L4` level-2 code 12.
+  The worker presses a button that does nothing at that point
+  (`make_iron_pickaxe` ×5.4 its usual rate, `shoot_arrow` ×7.1 with no bow,
+  `level_up_dexterity` ×22 with no XP). The goal is reached in under 2
+  steps, which pays the reach bonus for nothing.
+- **Sleep**: `tele_L2` codes 13 and 5, `tele_L3` code 11, `tele_L4` level-2
+  code 9. The agent is asleep for 29–46% of these goals, against 12–20% at
+  a typical pick. `sleep` runs at up to 4.2× its usual rate, energy rises,
+  and `wake_up` is a top achievement.
+- **Fresh and near trees**: for example `tele_L2` codes 0 and 6, `tele_L4`
+  level-2 code 2, level-3 code 6, level-4 codes 4 and 10. These are picked
+  well fed (food 5.6–9), by day, often next to a tree or right after
+  spawning. Wood and saplings come in, and they carry the best rates (1.7
+  wood a 100 steps for `tele_L4` code 2). They get 3–16% of picks.
+- **Hungry at night**: `tele_L2` codes 1 and 15, `tele_L3` codes 12, 7 and
+  3, and `tele_L4` level-4 code 13 (food 1.8, night 66%, health −4.1 over
+  the goal: dying). These have the lowest rates, and they take the biggest
+  share of picks (`tele_L2` code 1: 27%).
+
+Under codes of levels 3 and 4, every action runs at 0.7–1.4× its average
+rate, so the worker does not act differently under them. Those codes mark
+the phase of a life, from just spawned to well fed to starving. No code at
+any level leads to eating or drinking: food and drink fall under every
+code, `eat_cow` is nearly absent, and no code reaches stone or a pickaxe.
+So the managers' vocabulary is "where am I" plus "idle" and "sleep". The
+hungry-at-night codes score badly because their situation is bad, and there
+is no code for getting out of it.
+
+**Calibrating a gate on the reach test** (2026-12-07). The user proposed
+two gates: codebook clips must reach an achievement rate, and a reach must
+move the state far enough, which would close the idle loophole.
+`tools/gate_probe.py` played 30,000 fresh steps with each of `tele_L2`,
+`tele_L3` and `tele_L4` (104–115 lives, 523–613 achievements, on the box's
+CPU). At every reach test it recorded how far the measured state had moved
+since the goal was set. The findings:
+- **Size does not mark an achievement.** Over spans of the same length, a
+  change that contains an achievement is no bigger than one that doesn't:
+  at level 2 the AUC is 0.32–0.62 (0.5 = no difference). Over one step, an
+  achievement is if anything smaller.
+- **Every step already moves the state ~7.** RSSM1's stochastic half is
+  resampled each step and alone moves ~7 (p50 6.6–7.6), the same for idle
+  and achievement hits. It adds noise to the reach test and carries no
+  signal for it.
+- **Idle hits are one-step hits.** At level 2 they come after exactly 1 step
+  (p10, p50 and p90 all 1). Achievement hits come after 8–10 steps. Size
+  separates the two (median 7.3–10.1 against 15.6–18.4) only because it
+  grows with time: a size floor is a clock in disguise.
+- **Most other level-2 hits are short too:** median span 1 in `tele_L4`, 3 in
+  the others. Much of level 2's "reaching" is noise landing on a code.
+
+So no size number does the job, and the gate that does is time. A
+**minimum hold**, under which a goal can't count as reached in its first
+step at level 2:
+- blocks 91–96% of idle hits and 0–8.5% of achievement hits;
+- also blocks 20–60% of other hits, mostly one-step hits themselves.
+
+Allowing 3 steps starts to cost achievement hits (7–17%). At level 3 the
+same rule is 2 ticks (8 steps): 89% of `tele_L3`'s idle hits blocked, 8–22%
+of achievement hits. Level 4 had 7 hits, too few to calibrate. A second
+change follows from the stochastic half's flat size: measure the reach test
+on RSSM1's deterministic half only. That is untested as a reach test.
+Both gates, with their proof, are in `docs/design-gated-goals.md`.
 
 Known gaps in these runs:
 - **The 5-level run has a different row length** (above), so `tele_L5` vs
