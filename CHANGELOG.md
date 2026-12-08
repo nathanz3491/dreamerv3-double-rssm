@@ -33,6 +33,18 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
   level 4) and clustering by type (`tools/ach_clusters.py`; wake-up, drink
   and plant separate, wood, table and sapling don't). Not built; gated on
   measurement M-G.
+- `tools/nudge_test.py`, a direct check of A5 in the gated-goals design
+  (design §7): moves the worker's actor both ways along a reward stream's
+  dreamed direction (game, free hits, rest), plays real lives with each, and
+  reports the return difference per life. Both arms of a pair play the same
+  worlds with the same random draws, so they stay identical until the nudge
+  first changes an action; the push is set by a target KL. The game pair is
+  the control. `mg_measure.py`'s dream and Adam steps are now a function,
+  `dream_directions`, that both tools share. Run on `tele_L2` final
+  (4,096 lives per arm, KL 0.05, 3 h 16 min on the GPU): the game direction
+  raises score by +0.056 ± 0.021 per life and the free-hit direction lowers
+  it by −0.091 ± 0.020, so A5 holds there and the hold raises one update's
+  gain by about a fifth of the game credit's. `tele_L2_650k` not run yet.
 - `tools/mg_measure.py`, measurement M-G of the gated-goals design: the
   worker's dreamed actor gradient split into game, free-hit and other goal
   credit (Telescoper loss, `_mg_capture`, set only by this tool), projected

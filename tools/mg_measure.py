@@ -114,8 +114,7 @@ def lives_from_npz(path, levels):
         'action': rec['action'][a:b], 'reward': rec['reward'][a:b]}
 
 
-def lives_from_play(config, agent, levels, steps, K, seed0):
-  """Play K games at once with the checkpoint; yield each life as it ends."""
+def make_envs(config, K):
   import death_eval as de
   from dreamerv3 import main as dv3main
   envs = [dv3main.make_env(config, i) for i in range(K)]
@@ -126,6 +125,13 @@ def lives_from_play(config, agent, levels, steps, K, seed0):
     inner = de.unwrap(env)
     for fn in ('_reset_fn', '_step_fn', '_get_obs_fn'):
       setattr(inner, fn, getattr(base, fn))
+  return envs
+
+
+def lives_from_play(config, agent, levels, steps, K, seed0):
+  """Play K games at once with the checkpoint; yield each life as it ends."""
+  import death_eval as de
+  envs = make_envs(config, K)
   seed = [seed0]
 
   def reset(env):
@@ -176,30 +182,14 @@ def lives_from_play(config, agent, levels, steps, K, seed0):
                            'reset': np.zeros((), bool)})
 
 
-def main():
-  p = argparse.ArgumentParser()
-  p.add_argument('--logdir', required=True)
-  p.add_argument('--probe', help='a gate_probe npz of real lives')
-  p.add_argument('--play', type=int, default=0, help='real steps to play')
-  p.add_argument('--envs', type=int, default=64)
-  p.add_argument('--seed', type=int, default=100000)
-  p.add_argument('--platform', default='cpu')
-  p.add_argument('--replay')
-  p.add_argument('--max-step', type=int, default=0)
-  p.add_argument('--batches', type=int, default=32)
-  p.add_argument('--out')
-  args = p.parse_args()
-  assert bool(args.probe) != bool(args.play), 'give --probe or --play'
-
+def dream_directions(config, agent, logdir, replay, max_step, batches):
+  """Steps 1-2: the worker's dreamed actor gradient per reward stream, G_X,
+  and the direction an Adam step along it takes, V_X = P * G_X."""
   import jax
   import jax.numpy as jnp
   import ninjax as nj
 
   sg = jax.lax.stop_gradient
-  config, agent = load_agent(args.logdir, args.platform)
-  # The agent wrapper forbids implicit host-to-device copies; this tool feeds
-  # numpy batches straight into its own jitted functions.
-  jax.config.update('jax_transfer_guard', 'allow')
   model = agent.model
   model._mg_capture = True
   params = agent.params
@@ -236,13 +226,13 @@ def main():
   pure = nj.pure(dream_grads)
   pure_dream = jax.jit(lambda p, d, seed: pure(p, d, seed=seed)[1])
   rng = np.random.default_rng(0)
-  rows = replay_rows(args.replay or pathlib.Path(args.logdir) / 'replay',
-                     T + K, args.max_step, rng)
-  print(f'{len(rows)} candidate rows; {args.batches} batches')
+  rows = replay_rows(replay or pathlib.Path(logdir) / 'replay',
+                     T + K, max_step, rng)
+  print(f'{len(rows)} candidate rows; {batches} batches')
   sums = {h: {x: None for x in ('game', 'free', 'rest')} for h in (0, 1)}
   stats = {k: [] for k in ('spread_all', 'spread_rest', 'free_hits', 'hits')}
   t0 = time.time()
-  for i in range(args.batches):
+  for i in range(batches):
     data = make_batch(rows[i * B:(i + 1) * B], spaces, B, T + K)
     out = jax.device_get(pure_dream(params, data, np.array([i, 7], np.uint32)))
     for x in ('game', 'free', 'rest'):
@@ -252,9 +242,9 @@ def main():
     for k in stats:
       stats[k].append(float(out[k]))
     if (i + 1) % 32 == 0 or i == 0:
-      print(f'  dream batch {i + 1}/{args.batches} ({time.time() - t0:.0f} s)',
+      print(f'  dream batch {i + 1}/{batches} ({time.time() - t0:.0f} s)',
             flush=True)
-  G = {x: {k: (sums[0][x][k] + sums[1][x][k]) / args.batches
+  G = {x: {k: (sums[0][x][k] + sums[1][x][k]) / batches
            for k in sums[0][x]} for x in ('game', 'free', 'rest')}
   cos_half = {}
   for x in G:
@@ -270,6 +260,39 @@ def main():
                        / corr) + 1e-20) for k in polkeys}
   V = {x: {k: jnp.asarray(P[k] * np.asarray(G[x][k], np.float64),
                           jnp.float32) for k in polkeys} for x in G}
+  return dict(V=V, polkeys=polkeys, kappa=kappa, cos_half=cos_half,
+              free_hits=float(np.mean(stats['free_hits'])),
+              hits=float(np.mean(stats['hits'])))
+
+
+def main():
+  p = argparse.ArgumentParser()
+  p.add_argument('--logdir', required=True)
+  p.add_argument('--probe', help='a gate_probe npz of real lives')
+  p.add_argument('--play', type=int, default=0, help='real steps to play')
+  p.add_argument('--envs', type=int, default=64)
+  p.add_argument('--seed', type=int, default=100000)
+  p.add_argument('--platform', default='cpu')
+  p.add_argument('--replay')
+  p.add_argument('--max-step', type=int, default=0)
+  p.add_argument('--batches', type=int, default=32)
+  p.add_argument('--out')
+  args = p.parse_args()
+  assert bool(args.probe) != bool(args.play), 'give --probe or --play'
+
+  import jax
+  import jax.numpy as jnp
+  import ninjax as nj
+
+  config, agent = load_agent(args.logdir, args.platform)
+  # The agent wrapper forbids implicit host-to-device copies; this tool feeds
+  # numpy batches straight into its own jitted functions.
+  jax.config.update('jax_transfer_guard', 'allow')
+  dirs = dream_directions(config, agent, args.logdir, args.replay,
+                          args.max_step, args.batches)
+  V, polkeys, kappa = dirs['V'], dirs['polkeys'], dirs['kappa']
+  model, params = agent.model, agent.params
+  levels = list(model._levels)
 
   # --- 3. the game gradient from real lives -------------------------------
   def value_fn(ft, dts, goals, phases):
@@ -349,9 +372,9 @@ def main():
                                   f'games at once, seeds from {args.seed}',
             'steps': steps, 'lives': L, 'achievements': achievements,
             'batches': args.batches, 'kappa': kappa,
-            'free_hits_per_dream': float(np.mean(stats['free_hits'])),
-            'hits_per_dream': float(np.mean(stats['hits'])),
-            'grad_half_cosine': cos_half}
+            'free_hits_per_dream': dirs['free_hits'],
+            'hits_per_dream': dirs['hits'],
+            'grad_half_cosine': dirs['cos_half']}
   for x in V:
     result[f'a_{x}'], result[f'se_{x}'] = estimate(per_life[x])
   result['theorem_g'], result['se_theorem_g'] = estimate(

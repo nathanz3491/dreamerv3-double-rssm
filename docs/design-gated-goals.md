@@ -1,12 +1,14 @@
 # Two gates for goal codes (achievement clips and a minimum hold): design and proof
 
-**Status (2026-12-07): designed, not built, not run; measurement M-G ran
-twice, the second time with 10× the real games, and could not decide
-(§7).** Branch `family/v-telescoper`. It fixes the two faults that design-telescoper.md §15
-found in the Telescoper's goals: the 16 codes describe common changes, not
-useful ones, and many goals count as reached after a single step, with
-nothing done. Since M-G cannot decide, running it means running with the
-hold's safety unchecked; that is the user's call. Not for public posts.
+**Status (2026-12-09): designed, not built, not run. Measurement M-G could
+not decide; the nudge test (§7) settled A5 at `tele_L2` final: the free-hit
+credit lowers real score (−4.6 SE) and the game credit raises it
+(+2.7 SE), so the hold is safe to first order on today's codes there.
+`tele_L2_650k` is not tested yet.** Branch `family/v-telescoper`. It fixes
+the two faults that design-telescoper.md §15 found in the Telescoper's
+goals: the 16 codes describe common changes, not useful ones, and many
+goals count as reached after a single step, with nothing done. Not for
+public posts.
 
 ---
 
@@ -164,9 +166,9 @@ removes.
 | A2 | Gate 1 leaves enough clips to train the codes at every level. | **checked on old replay** (§6.1): levels 2–3 yes, level 4 thin |
 | A3 | Achievement clips of one type look alike in RSSM1's state, and different types look different. | **checked on fresh play: holds for wake-up, drink and plant, not for wood, table and sapling** (§6.2) |
 | A4 | Within one update the critic and $S$ are held fixed. | first-order convention |
-| A5 | The free-hit credit does not point along the game gradient: $a_{\rm free}\le0$. | **to measure** (M-G, §7) |
-| A6 | The remaining goal credit does not point against it: $a_{\rm rest}\ge0$. | **to measure** (M-G) for today's codes; not measurable for gated codes before a run |
-| A7 | Removing free bonuses does not widen the goal-return spread: $\kappa=S_{\rm old}/S_{\rm new}\ge1$. | to measure (M-G) |
+| A5 | The free-hit credit does not point along the game gradient: $a_{\rm free}\le0$. | **holds at `tele_L2` final** (nudge test, §7): the free direction lowers score, −0.091 ± 0.020 per life (−4.6 SE). `tele_L2_650k` not tested; M-G could not decide. Checked on today's codes only (weak point 10) |
+| A6 | The remaining goal credit does not point against it: $a_{\rm rest}\ge0$. | not decided for today's codes (M-G leans positive, +0.6 and +1.7 SE); not measurable for gated codes before a run; matters little while κ ≈ 1 |
+| A7 | Removing free bonuses does not widen the goal-return spread: $\kappa=S_{\rm old}/S_{\rm new}\ge1$. | **holds** (M-G): κ = 1.01–1.03 |
 
 ---
 
@@ -208,8 +210,13 @@ $$\Gamma_{\rm hold}-\Gamma_{\rm now}=w\,\big[(\kappa-1)\,a_{\rm rest}-a_{\rm fre
   goals no better than average. That is why the hold comes with gate 1,
   whose job is to make $a_{\rm rest}\ge0$, and why it is not run alone.
 - **The free hits are a large share.** On fresh play, 33–61% of level-2
-  hits come within 1 step (§6.3), so $G_{\rm free}$ is not small, and
-  removing them likely narrows $S$ ($\kappa>1$).
+  hits come within 1 step (§6.3), and 24–27% of dreamed hits (§7), so
+  $G_{\rm free}$ is not small. Removing them barely narrows $S$: M-G
+  measured $\kappa=1.01$–$1.03$, so the first term is near zero and the
+  hold's gain is about $-w\,a_{\rm free}$. Only A5 decides its sign. The
+  nudge test found $a_{\rm free}<0$ at `tele_L2` final (§7), so there the
+  hold raises one update's gain, by about a fifth of what the game credit
+  gains.
 - Removing a hit also keeps the goal from being re-picked, which changes the
   goal sequence in later steps. That is a multi-step effect outside the
   one-step gain (weak point 5).
@@ -337,6 +344,7 @@ takes the same 2-tick rule.
 | # | What | Data | Status |
 |---|---|---|---|
 | M-G | $a_{\rm free}$, $a_{\rm rest}$ and $\kappa$ for today's codes: split the dreamed goal reward into hits within one tick and the rest, compute each part's actor gradient through the real sampler and loss, and project it on an independent estimate of $\nabla J$ (projected REINFORCE on fresh real episodes, as in proofs-frontier M3a) | `tele_L2_650k`, `tele_L2` final | run 2026-12-07 (`tools/mg_measure.py`), then again with 10× the real games: **cannot decide**, the sanity check failed both times (below) |
+| Nudge | The sign of $\langle\nabla J,v_X\rangle$ for the game and free directions, from paired real play with the actor nudged both ways along each | `tele_L2` final | run 2026-12-08 (`tools/nudge_test.py`): **A5 holds**, control passes (below); `tele_L2_650k` not run |
 
 **How `tools/mg_measure.py` measures it.**
 1. **Dreamed gradients.** On 512 replay batches of 8 × 129 steps, the loss
@@ -408,10 +416,88 @@ lives per checkpoint, 1 h 43 min for both) with the same 512 dream batches.
   does, nothing more.
 - **What M-G can still say:** nothing about the sign of the hold's effect.
   Projection on real-play REINFORCE is the wrong tool for these
-  checkpoints; whether the hold is safe has to be learned from a run.
+  checkpoints.
 
-**Decision rule.** `tele_L2_gated` runs when M-G gives $a_{\rm free}\le0$,
-with its confidence interval clear of positive values, at both checkpoints.
+**The nudge test (`tools/nudge_test.py`), a direct check of A5.** Instead of
+estimating $\nabla J$ and projecting, it measures the score change along
+each direction. For $v_X=PG_X$ (M-G's steps 1–2), it plays real lives with
+the worker's actor at $\theta+\epsilon v_X$ and at $\theta-\epsilon v_X$:
+
+$$\Delta J_X=J(\theta+\epsilon v_X)-J(\theta-\epsilon v_X)=2\epsilon\,\langle\nabla J,v_X\rangle+O(\epsilon^3).$$
+
+- **Symmetric pair:** the second-order term cancels, so $\epsilon$ can be
+  larger than a one-sided test allows.
+- **Same worlds, same random draws:** lives run in rounds of $K$ at once;
+  round $r$, slot $k$ plays the world of seed $s+rK+k$, and the policy's
+  sampling keys follow the round's step count. The two arms take the same
+  actions until the nudge first changes one. With no nudge the two arms give
+  identical lives (smoke test on `tele_L2`, 2026-12-08: 4 of 4 identical,
+  paired difference exactly 0). But at a useful push the arms split early:
+  median 7–13 steps at KL 0.01, against lives of about 220 steps. So the
+  pairing removes only part of the noise, and the test's power comes from
+  the number of lives and the size of the push.
+- **Push size:** $\epsilon$ is set per direction so the nudged policy is a
+  fixed mean KL (default 0.05 nats) from the checkpoint's, on the states of
+  a calibration round. The signal grows like $\sqrt{\rm KL}$ while the
+  noise, once the arms split early, barely changes, so 0.05 gives about 2.2×
+  the signal of 0.01. On `tele_L2` final with 512 dream batches, KL 0.05
+  took 8.2 Adam updates of the game stream alone, or 65 of the free stream
+  ($\epsilon/\text{lr}$, ignoring momentum and AGC). The 32-batch smoke test
+  gave smaller counts because its noisier mean gradients are longer.
+- **Reading it:** $\Delta J_{\rm free}\le0$ with its 95% interval clear of
+  positive values is A5, and the hold is safe to first order;
+  $\Delta J_{\rm free}>0$ clear of 0 means the hold removes credit that
+  raises score. Unlike M-G, this verdict does not rest on the control. The
+  game pair, $\Delta J_{\rm game}$, shows whether the dreamed game direction
+  raises real score (M-G's bias question) and how large an effect this push
+  can show.
+
+**Result (2026-12-08, `tele_L2` final): A5 holds and the control passes.**
+4 arms × 4,096 lives (64 rounds of 64 games), KL 0.05, the same 512 dream
+batches as M-G; 3 h 16 min on the GPU.
+
+| | game direction | free direction |
+|---|---|---|
+| push, in Adam updates of that stream alone | 8.2 | 65 |
+| mean return per life, $+\epsilon$ / $-\epsilon$ | 4.475 / 4.418 | 4.395 / 4.485 |
+| **$\Delta J$, paired** | **+0.056 ± 0.021 (+2.7 SE)** | **−0.091 ± 0.020 (−4.6 SE)** |
+| 95% interval | +0.015 to +0.097 | −0.130 to −0.052 |
+| achievements per life, $+$ minus $-$ | +0.053 ± 0.022 | −0.090 ± 0.021 |
+| SE if unpaired | 0.026 | 0.026 |
+| lives identical in both arms | 0.05% | 0.2% |
+| median steps before the arms split (lives ≈ 277) | 14 | 22 |
+| slope $\langle\nabla J,v_X\rangle=\Delta J/2\epsilon$ | +85.6 | −17.5 |
+
+- **The control passes.** The dreamed game direction raises real score
+  (+2.7 SE) and achievements (+2.4 SE). So M-G's negative $a_{\rm game}$ was
+  the REINFORCE projection's fault, not the dreamed direction's, and this
+  test can see an effect of this size.
+- **A5 holds at the end of training.** The free direction lowers score
+  (−4.6 SE) and achievements (−4.4 SE); nearly all of the return change is
+  achievements.
+- **Per update, the free credit costs about a fifth of what the game credit
+  gains.** Under A1 one update moves the actor by lr·$v_X$ per stream, so a
+  stream's first-order gain per update is lr·$\langle\nabla J,v_X\rangle$:
+  +0.0034 return for game, −0.0007 for free. With κ ≈ 1.01, Theorem G puts
+  the hold's gain at about +0.0007 per update, 20% of the game stream's.
+  The rest stream was not nudged; its term, $(\kappa-1)a_{\rm rest}$, is
+  under 2% of $a_{\rm rest}$ at this checkpoint.
+- **Steep but short.** At the same KL the free direction moves score more
+  (−0.091) than the game direction does (+0.056): per unit of behaviour
+  change it points downhill more steeply than the game credit points uphill.
+  It costs less per update only because an update moves the policy along it
+  8× less.
+- **Pairing helped less than hoped.** Paired errors are 21–25% below
+  unpaired (about 40% less variance); the arms split after a median of
+  14–22 steps.
+- **Not covered:** `tele_L2_650k` (the decision rule asks for both
+  checkpoints), the rest direction, the gated agent's own codes (weak
+  point 10), and anything beyond one update (weak points 1 and 6).
+
+**Decision rule.** `tele_L2_gated` runs when A5 holds, the free direction's
+effect on score $\le0$ with its 95% interval clear of positive values, at
+both checkpoints. M-G could not test it; the nudge test does. Met at
+`tele_L2` final (2026-12-08); `tele_L2_650k` not tested yet.
 A2 holds for level 2. A3 holds for half the common types (§6.2), which the
 user accepts or rejects before the run. $a_{\rm rest}$ for today's codes is
 reported but does not gate the run: the run exists to change it.
@@ -440,3 +526,8 @@ reported but does not gate the run: the run exists to change it.
    and it separates best of all (recall 0.95), so it will claim a code.
 8. **Only rewards ≥ 0.5 count.** Health changes (±0.1) do not.
 9. **One seed** (§3).
+10. **A5 is checked on today's codes.** Gated codes point at achievement
+    changes (Proposition C), so a one-step hit on one may be a real
+    achievement rather than idling. Whether their free hits also point
+    downhill can only be measured after a gated run; the hold's safety
+    there carries over from today's codes, not from a measurement.

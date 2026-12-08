@@ -270,6 +270,13 @@ What they say:
   (box, JAX); `analyze` fits the same probe on each and prints a verdict under
   a rule fixed in advance (numpy). The proof and the rule are in
   [`docs/proofs-telescoper.md`](docs/proofs-telescoper.md).
+- Checks for the gated-goals design ([`docs/design-gated-goals.md`](docs/design-gated-goals.md),
+  box, JAX; usage in each file's docstring): `tools/gate_probe.py` (how far
+  the state moves when a goal counts as reached), `tools/mg_measure.py`
+  (M-G: each reward stream's dreamed actor direction against a REINFORCE
+  estimate of the game gradient) and `tools/nudge_test.py` (each direction's
+  effect on real score: the worker nudged both ways along it, both arms
+  playing the same worlds with the same random draws).
 
 History up to the split: `CHANGELOG.md` at tag `archive/full-2026-11-08`;
 this branch's changes: [`CHANGELOG.md`](CHANGELOG.md).
