@@ -113,8 +113,50 @@ class GoalBook(nj.Module):
     return dead.sum()
 
 
-def vq_loss(net, book, delta, valid, beta, update):
-  """(N, W) changes, (N,) mask -> (N,) loss and metrics. Updates the book."""
+class AchievementRate(nj.Module):
+  """Gate 1's bar: a running mean of achievements (rewards >= 0.5) per step.
+
+  Set from the agent's own replay batches, not by any actor: AC1 is paid for
+  reaching goals and would lower a gate it controlled until goals were easy
+  again (docs/design-gated-goals.md §1). Like GoalBook, it is written in the
+  loss and kept out of the optimizer's module list.
+  """
+
+  decay: float = 0.99
+
+  def __init__(self):
+    self.rate = nj.Variable(lambda: jnp.zeros((), f32), name='rate')
+
+  def read(self):
+    return self.rate.read()
+
+  def update(self, reward):
+    batch = f32(reward >= 0.5).mean()
+    self.rate.write(self.decay * self.rate.read() + (1 - self.decay) * batch)
+
+
+def clip_achievements(reward, w):
+  """(B, T) rewards -> (B, T - w): achievements in each w-step clip.
+
+  The clip starting at t is the change feat(t + w) - feat(t). A step's reward
+  arrives with the next observation, so the change was made by the actions
+  that earned the rewards at t + 1 .. t + w.
+  """
+  cum = jnp.cumsum(f32(reward >= 0.5), 1)
+  return cum[:, w:] - cum[:, :-w]
+
+
+def vq_loss(net, book, delta, valid, beta, update, gated=None):
+  """(N, W) changes, (N,) mask -> (N,) loss and metrics. Updates the book.
+
+  `gated` (default `valid`) marks the clips that move the codes: the
+  commitment term, the moving average and the revival of unused codes (gate 1,
+  docs/design-gated-goals.md §2.1). Reconstruction trains the encoder and
+  decoder on every valid clip, so the reach test, which encodes every change
+  the agent makes, never meets ordinary changes out of distribution.
+  """
+  stats = gated is not None
+  gated = valid if gated is None else gated
   z = net.encode(delta)
   emb = book.read()
   sims = z @ emb.T
@@ -123,10 +165,14 @@ def vq_loss(net, book, delta, valid, beta, update):
   recon = net.decode(z + sg(q - z))              # straight-through
   rec = ((recon - sg(f32(delta))) ** 2).mean(-1)
   commit = beta * ((z - sg(q)) ** 2).sum(-1)
-  loss = (rec + commit) * valid
+  # With gated = valid (0/1) this is exactly the old (rec + commit) * valid.
+  loss = rec * valid + commit * gated
   mets = {}
   if update:
-    mets['revived'] = book.update(z, idx, valid)
+    mets['revived'] = book.update(z, idx, gated)
+  if stats:
+    mets['gated'] = gated.sum()
+    mets['gated_frac'] = gated.sum() / jnp.maximum(valid.sum(), 1.0)
   use = (jax.nn.one_hot(idx, emb.shape[0]) * valid[:, None]).sum(0)
   use = use / jnp.maximum(use.sum(), 1.0)
   mets['perplexity'] = jnp.exp(-(use * jnp.log(use + 1e-8)).sum())

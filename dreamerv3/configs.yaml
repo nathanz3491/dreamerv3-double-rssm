@@ -173,7 +173,12 @@ defaults:
     # periods: tick periods for levels 2..L, each a multiple of the one below
     # ([0] = ratio^(i-1)); tele_L5 uses 4,16,64,128 with 256-step rows, since
     # a level needs two ticks in one row to train.
-    tele: {levels: 0, ratio: 4, periods: [0], hold_ticks: 4, deter: 1024, hidden: 512, layers: 2, proj: 512, ahead: [1, 2, 4], back: [1, 2, 4], codes: 16, code_dim: 64, code_window: 8, code_reach: 0.3, code_beta: 0.25, code_decay: 0.99, goal_reward: 1.0, reach_bonus: 1.0, goal_weight: 0.5, actent: 1e-3, mgr_stride: 8}
+    # The two gates (docs/design-gated-goals.md): code_gate rate lets only
+    # clips with more achievements (rewards >= 0.5) than the agent's running
+    # rate move the codes (the encoder still learns from every clip);
+    # min_hold N counts no goal as reached before N ticks of the level below
+    # (level 2: N steps). none / 0 keep today's rules.
+    tele: {levels: 0, ratio: 4, periods: [0], hold_ticks: 4, deter: 1024, hidden: 512, layers: 2, proj: 512, ahead: [1, 2, 4], back: [1, 2, 4], codes: 16, code_dim: 64, code_window: 8, code_reach: 0.3, code_beta: 0.25, code_decay: 0.99, goal_reward: 1.0, reach_bonus: 1.0, goal_weight: 0.5, actent: 1e-3, mgr_stride: 8, code_gate: none, min_hold: 0}
     gphihead: {layers: 2, units: 1024, act: silu, norm: rms, output: mse, outscale: 1.0, winit: trunc_normal_in}
     # --- RSSM-2: a second, slower world model (the manager reads it) ---------
     # enabled: False reproduces stock behaviour byte-for-byte.

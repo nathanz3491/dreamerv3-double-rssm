@@ -144,6 +144,17 @@ class Telescoper(agentlib.Agent):
     lowper = lambda k: 1 if k == 2 else self._period[k - 1]
     self._window = {
         k: min(int(tc.code_window) * lowper(k), T - 1) for k in self._levels}
+    # The two gates (docs/design-gated-goals.md §2). Gate 1: only clips with
+    # more achievements than the running rate move the codes. Gate 2: no goal
+    # counts as reached before min_hold ticks of what it is measured on
+    # (level 2: steps; level k: RSSM_(k-1)'s ticks), in real play and dreams.
+    self._code_gate = str(tc.code_gate)
+    assert self._code_gate in ('none', 'rate'), tc.code_gate
+    self._hold = {k: int(tc.min_hold) * lowper(k) for k in self._levels}
+    for k in self._levels:
+      assert self._hold[k] < self._cap[k], (
+          f'level {k}: a {self._hold[k]}-step hold leaves no room before the '
+          f'{self._cap[k]}-step cap')
     for i in self._levels:
       assert T % self._period[i] == 0 or self._period[i] > T, (
           'every tick period must divide batch_length or exceed it')
@@ -181,6 +192,9 @@ class Telescoper(agentlib.Agent):
           embodied.jax.Normalize(**c.retnorm, name=f'gretnorm{i}'),
           embodied.jax.Normalize(**c.valnorm, name=f'gvalnorm{i}'),
           embodied.jax.Normalize(**c.advnorm, name=f'gadvnorm{i}'))
+    # Built only with the gate, so ungated checkpoints keep their layout.
+    if self._code_gate == 'rate':
+      self.arate = goalcodes.AchievementRate(name='arate')
 
     scalar = elements.Space(np.float32, ())
     vkw = dict(c.value)
@@ -403,6 +417,8 @@ class Telescoper(agentlib.Agent):
       low = self._low(i, feat1, sc)
       prog, hit = self._progress(i, low, tc[f'gstart{i}'], tc[f'goal{i}'])
       hit = hit & (tc[f'gphase{i}'] > 0) & self._moved(i, closed)
+      if self._hold[i]:   # gphase here is the steps since the goal was set
+        hit = hit & (tc[f'gphase{i}'] >= self._hold[i])
       seen[i] = (low, prog, hit, jnp.linalg.norm(
           low - f32(tc[f'gstart{i}']), axis=-1))
       decide = reset | hit | (tc[f'gphase{i}'] >= self._cap[i])
@@ -588,17 +604,28 @@ class Telescoper(agentlib.Agent):
 
     # Goal codebooks: level k's codes are change-types of RSSM_(k-1)'s state.
     tvq = jnp.zeros((B, T), f32)
+    rbar = self.arate.read() if self._code_gate == 'rate' else None
     for k in self._levels:
       low = feat1 if k == 2 else sg(deters[k - 1])
       w = min(self._window[k], T - 1)     # report batches are shorter
       delta = (low[:, w:] - low[:, :-w]).reshape((-1, low.shape[-1]))
       valid = f32((cs[:, w:] - cs[:, :-w]) == 0).reshape(-1)
+      gated = None
+      if rbar is not None:
+        # Gate 1: more achievements in the clip than the running rate
+        # expects over w steps. At rbar 0 (the start) any achievement passes.
+        n = goalcodes.clip_achievements(obs['reward'], w).reshape(-1)
+        gated = valid * f32(n > rbar * w)
       vq, vmets = goalcodes.vq_loss(
           self.gnet[k], self.gbook[k], delta, valid, self._code_beta,
-          update=training)
+          update=training, gated=gated)
       tvq = tvq + jnp.concatenate(
           [vq.reshape((B, T - w)), jnp.zeros((B, w), f32)], 1)
       metrics.update(prefix(vmets, f'tele/codes{k}'))
+    if rbar is not None:
+      metrics['tele/ach_rate'] = rbar
+      if training:
+        self.arate.update(obs['reward'])
     losses['tvq'] = tvq
 
     shapes = {k: v.shape for k, v in losses.items()}
@@ -654,10 +681,12 @@ class Telescoper(agentlib.Agent):
         prog, hit = self._progress(
             i, low, carry[f'gstart{i}'], carry[f'goal{i}'])
         hit = hit & self._moved(i, closed)
+        since = carry[f'gphase{i}'] + 1     # steps since the goal was set
+        if self._hold[i]:
+          hit = hit & (since >= self._hold[i])
         grew[i] = (self._goal_reward * (prog - carry[f'gprog{i}'])
                    + self._reach_bonus * f32(hit))
         hits[i] = f32(hit)
-        since = carry[f'gphase{i}'] + 1
         decide = hit | (since >= self._cap[i])
         if upper is not None:
           decide = decide | upper
