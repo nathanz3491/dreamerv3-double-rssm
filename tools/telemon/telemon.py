@@ -27,12 +27,15 @@ import sys
 import time
 
 HOST = os.environ.get('TELEMON_HOST', 'SummerSchool')
-QUEUE_RUNS = ['tele_L3', 'tele_L1', 'tele_L4', 'tele_L2', 'tele_L5']   # what the queue trains, in order
-# ~/tele_650k.sh (~/tele_650k2.sh for tele_L5) copies these runs' first checkpoint past 650k steps to
-# <run>_650k and scores it while they train on (tele_L3 was already past it).
+# What the queue trains, in order: from 2026-12-09 ~/run_gated.sh, the gated-goals design
+# (docs/design-gated-goals.md). The ungated depth queue before it was tele_L3, tele_L1, tele_L4, tele_L2.
+QUEUE_RUNS = ['tele_L2_gated', 'tele_L3_gated']
+# ~/tele_650k.sh copies these runs' first checkpoint past 650k steps to <run>_650k and scores it
+# while they train on.
 READ_SUFFIX = '_650k'
-READ_RUNS = [r + READ_SUFFIX for r in QUEUE_RUNS if r != 'tele_L3']
-DEFAULT_REFS = ['abl_plain', 'v12_nomask', 'next_nomask']
+READ_RUNS = [r + READ_SUFFIX for r in QUEUE_RUNS]
+# The gated runs are compared with the same depths ungated and the plain agent (design §3).
+DEFAULT_REFS = ['tele_L2', 'tele_L3', 'tele_L1']
 DEFAULT_BIN = 50_000
 TAIL_STEPS = 100_000
 RATE_WINDOW = 30 * 60
