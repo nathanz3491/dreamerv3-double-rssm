@@ -277,6 +277,12 @@ What they say:
   estimate of the game gradient) and `tools/nudge_test.py` (each direction's
   effect on real score: the worker nudged both ways along it, both arms
   playing the same worlds with the same random draws).
+- The gated-goals agent: `--agent.tele.code_gate rate --agent.tele.min_hold 2`
+  on top of a Telescoper's flags (design §2-§3). Test:
+  `python -m pytest dreamerv3/test_gated_goals.py`; `tools/hold_check.py RUN`
+  (numpy) checks on a run's replay that no goal was reached before the hold.
+  The box queue that trains `tele_L2_gated` and `tele_L3_gated` is
+  `tools/box/run_gated.sh`.
 
 History up to the split: `CHANGELOG.md` at tag `archive/full-2026-11-08`;
 this branch's changes: [`CHANGELOG.md`](CHANGELOG.md).

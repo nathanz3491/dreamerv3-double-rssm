@@ -12,6 +12,22 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- The two gates of `docs/design-gated-goals.md` in the Telescoper
+  (2026-12-09). `--agent.tele.code_gate rate`: only clips with more
+  achievements than the agent's running rate move the goal codes (commitment,
+  moving average, revival); the encoder still learns from every clip.
+  `--agent.tele.min_hold N`: no goal counts as reached before N ticks of the
+  level below, in real play and in dreams. Defaults keep today's rules and
+  checkpoint layout. New metrics `tele/ach_rate` and
+  `tele/codes{k}/gated`, `gated_frac`; tests in
+  `dreamerv3/test_gated_goals.py`; `tools/hold_check.py` checks the hold on a
+  run's replay.
+- `tools/box/run_gated.sh`, the box queue for `tele_L2_gated` then
+  `tele_L3_gated` (1.1M steps each, unattended): waits for the 650k nudge
+  test, runs the unit tests, a `hold_check` self-test and a resumed GPU smoke
+  run of each depth, then trains with flag fallback and crash/stall resume,
+  and scores each run and its 650k checkpoint. `telemon` now follows this
+  queue, with `tele_L2`, `tele_L3` and `tele_L1` as its references.
 - Telescoper depth results in `docs/design-telescoper.md` §15 (2026-12-07):
   at matched size, batch and dreams the plain agent (`tele_L1`, 6.15) beats
   2, 3 and 4 levels (5.65, 5.27, 5.63; one seed each, 60 worlds).
@@ -44,7 +60,9 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
   (4,096 lives per arm, KL 0.05, 3 h 16 min on the GPU): the game direction
   raises score by +0.056 ± 0.021 per life and the free-hit direction lowers
   it by −0.091 ± 0.020, so A5 holds there and the hold raises one update's
-  gain by about a fifth of the game credit's. `tele_L2_650k` not run yet.
+  gain by about a fifth of the game credit's. On `tele_L2_650k` the game
+  direction raises score (+0.083 ± 0.019) but the free direction is about
+  neutral (−0.010 ± 0.019): A5 undecided mid-training.
 - `tools/mg_measure.py`, measurement M-G of the gated-goals design: the
   worker's dreamed actor gradient split into game, free-hit and other goal
   credit (Telescoper loss, `_mg_capture`, set only by this tool), projected

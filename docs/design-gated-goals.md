@@ -1,10 +1,13 @@
 # Two gates for goal codes (achievement clips and a minimum hold): design and proof
 
-**Status (2026-12-09): designed, not built, not run. Measurement M-G could
-not decide; the nudge test (§7) settled A5 at `tele_L2` final: the free-hit
-credit lowers real score (−4.6 SE) and the game credit raises it
-(+2.7 SE), so the hold is safe to first order on today's codes there.
-`tele_L2_650k` is not tested yet.** Branch `family/v-telescoper`. It fixes
+**Status (2026-12-09): built and queued on the box (`tools/box/run_gated.sh`):
+`tele_L2_gated`, then `tele_L3_gated` (§3), after the nudge test on
+`tele_L2_650k` and the pre-training checks. Measurement M-G could not decide;
+the nudge test (§7) settled A5 at `tele_L2` final: the free-hit credit lowers
+real score (−4.6 SE) and the game credit raises it (+2.7 SE), so the hold is
+safe to first order on today's codes there. At `tele_L2_650k` the free
+credit is about neutral (−0.5 SE): A5 undecided, so the decision rule is not
+fully met; the queue trains anyway at the user's instruction.** Branch `family/v-telescoper`. It fixes
 the two faults that design-telescoper.md §15 found in the Telescoper's
 goals: the 16 codes describe common changes, not useful ones, and many
 goals count as reached after a single step, with nothing done. Not for
@@ -128,8 +131,51 @@ gates are meant to change, read with `tools/mgr_readout.py`,
 - the manager's spread of Q across codes: today 0.005;
 - whether any code leads to eating or drinking: today none does.
 
-Two depths are not queued: one gate alone, and 3 or more levels. Theorem G
-shows the hold alone can lower the worker's gain (§5.2).
+**`tele_L3_gated`** (the user's addition, 2026-12-09): `tele_L3`'s flags
+plus both gates, after `tele_L2_gated`; about 17–18 h (`tele_L3` took 17.5
+h). Compared with `tele_L3` (5.27). Gate 1 has enough clips at level 3
+(A2, §6.1). The hold there is 8 steps, two level-2 ticks; A5 was measured
+for level 2's free hits only, so level 3's hold rests on the same argument
+without its own measurement.
+
+One gate alone is not queued: Theorem G shows the hold alone can lower the
+worker's gain (§5.2).
+
+**How it is built and run.**
+- `telescoper.py`: gate 1 in the `tvq` block (`goalcodes.clip_achievements`,
+  `goalcodes.AchievementRate`, the `gated` mask of `goalcodes.vq_loss`);
+  gate 2 on the hit lines of `policy` and of the dream scan. With the
+  defaults (`code_gate none`, `min_hold 0`) nothing changes, and the
+  rate's state exists only in gated runs, so older checkpoints still load.
+- Metrics: `tele/ach_rate` (the gate's bar, per step) and
+  `tele/codes{k}/gated`, `gated_frac` (gated clips per batch, and their
+  share of valid clips).
+- Tests: `dreamerv3/test_gated_goals.py` (gate 1). Gate 2 is checked end to
+  end by `tools/hold_check.py` on a run's replay: no hit-ended goal segment
+  shorter than the hold. On ungated `tele_L2` with `--hold 2` it must fail.
+- The queue, `tools/box/run_gated.sh` (box copy `~/run_gated.sh`, code
+  `~/vgated`): waits for the 650k nudge test and stops if A5 fails there;
+  runs the unit tests, the `hold_check` self-test, and a tiny 3,000-step
+  GPU run of each depth, resumed once from its checkpoint and checked with
+  `hold_check`; then trains both runs with `tele_L2`'s crash and stall
+  handling, scores each on 60 worlds and its 650k checkpoint too. Events
+  go to `telemon`.
+- What the first launch (2026-12-09) actually checked: the unit tests (15
+  passed) and the gated agent's checkpoint reload. Its `hold_check`
+  self-test crashed on `tele_L2`'s older config and was redone by hand (it
+  flags 23,329 of 45,990 `tele_L2` hits, 51%, as held under 2 steps). Its
+  smoke runs saved no replay, because `run.save_every` counts seconds and
+  they ran for 2 minutes, so the hold was not checked on them; it is checked
+  on `tele_L2_gated`'s own replay once the run saves. Both are fixed in the
+  repo's script (smoke saves every 20 s; `hold_check --min-hits 1`; a crash
+  exits 1, a failed check 3).
+- `tele_L2_gated` died at its first train step with CUDA graphs on and with
+  them partly on (exit 134/139, `CUDA_ERROR_LAUNCH_FAILED`, as `tele_L4`
+  did), and trains with them off from 18:05, at about 18 steps/s (~17 h).
+  On its first saved replay `hold_check` found 460 level-2 hits, none held
+  under 2 steps: the hold works in real play. At 22k steps gate 1 passes
+  about 6% of valid level-2 clips (54 a batch), the bar is 0.008
+  achievements a step, and the codes stay in use (perplexity 14.8 of 16).
 
 ---
 
@@ -166,7 +212,7 @@ removes.
 | A2 | Gate 1 leaves enough clips to train the codes at every level. | **checked on old replay** (§6.1): levels 2–3 yes, level 4 thin |
 | A3 | Achievement clips of one type look alike in RSSM1's state, and different types look different. | **checked on fresh play: holds for wake-up, drink and plant, not for wood, table and sapling** (§6.2) |
 | A4 | Within one update the critic and $S$ are held fixed. | first-order convention |
-| A5 | The free-hit credit does not point along the game gradient: $a_{\rm free}\le0$. | **holds at `tele_L2` final** (nudge test, §7): the free direction lowers score, −0.091 ± 0.020 per life (−4.6 SE). `tele_L2_650k` not tested; M-G could not decide. Checked on today's codes only (weak point 10) |
+| A5 | The free-hit credit does not point along the game gradient: $a_{\rm free}\le0$. | **holds at `tele_L2` final** (nudge test, §7): the free direction lowers score, −0.091 ± 0.020 per life (−4.6 SE). **Undecided at `tele_L2_650k`**: −0.010 ± 0.019 (−0.5 SE). M-G could not decide. Checked on today's codes only (weak point 10) |
 | A6 | The remaining goal credit does not point against it: $a_{\rm rest}\ge0$. | not decided for today's codes (M-G leans positive, +0.6 and +1.7 SE); not measurable for gated codes before a run; matters little while κ ≈ 1 |
 | A7 | Removing free bonuses does not widen the goal-return spread: $\kappa=S_{\rm old}/S_{\rm new}\ge1$. | **holds** (M-G): κ = 1.01–1.03 |
 
@@ -344,7 +390,7 @@ takes the same 2-tick rule.
 | # | What | Data | Status |
 |---|---|---|---|
 | M-G | $a_{\rm free}$, $a_{\rm rest}$ and $\kappa$ for today's codes: split the dreamed goal reward into hits within one tick and the rest, compute each part's actor gradient through the real sampler and loss, and project it on an independent estimate of $\nabla J$ (projected REINFORCE on fresh real episodes, as in proofs-frontier M3a) | `tele_L2_650k`, `tele_L2` final | run 2026-12-07 (`tools/mg_measure.py`), then again with 10× the real games: **cannot decide**, the sanity check failed both times (below) |
-| Nudge | The sign of $\langle\nabla J,v_X\rangle$ for the game and free directions, from paired real play with the actor nudged both ways along each | `tele_L2` final | run 2026-12-08 (`tools/nudge_test.py`): **A5 holds**, control passes (below); `tele_L2_650k` not run |
+| Nudge | The sign of $\langle\nabla J,v_X\rangle$ for the game and free directions, from paired real play with the actor nudged both ways along each | `tele_L2` final, `tele_L2_650k` | run 2026-12-08 and 12-09 (`tools/nudge_test.py`): **A5 holds at the end, undecided at 650k**; the control passes at both (below) |
 
 **How `tools/mg_measure.py` measures it.**
 1. **Dreamed gradients.** On 512 replay batches of 8 × 129 steps, the loss
@@ -490,14 +536,42 @@ batches as M-G; 3 h 16 min on the GPU.
 - **Pairing helped less than hoped.** Paired errors are 21–25% below
   unpaired (about 40% less variance); the arms split after a median of
   14–22 steps.
-- **Not covered:** `tele_L2_650k` (the decision rule asks for both
-  checkpoints), the rest direction, the gated agent's own codes (weak
+- **Not covered:** the rest direction, the gated agent's own codes (weak
   point 10), and anything beyond one update (weak points 1 and 6).
+
+**Result (2026-12-09, `tele_L2_650k`): A5 undecided; the control passes.**
+Same settings (replay rows from before step 666,840); 3 h 13 min.
+
+| | game direction | free direction |
+|---|---|---|
+| push, in Adam updates of that stream alone | 9.7 | 16 |
+| mean return per life, $+\epsilon$ / $-\epsilon$ | 4.257 / 4.174 | 4.199 / 4.208 |
+| **$\Delta J$, paired** | **+0.083 ± 0.019 (+4.4 SE)** | **−0.010 ± 0.019 (−0.5 SE)** |
+| 95% interval | +0.046 to +0.121 | −0.046 to +0.027 |
+| achievements per life, $+$ minus $-$ | +0.085 ± 0.020 | −0.020 ± 0.019 |
+| SE if unpaired | 0.024 | 0.025 |
+| lives identical in both arms | 0.10% | 0.15% |
+| median steps before the arms split | 13 | 18 |
+| slope $\langle\nabla J,v_X\rangle$ | +107.7 | −7.5 ± 14.3 |
+
+- **The control passes again**, more clearly (+4.4 SE).
+- **The free credit is close to neutral at 650k.** Its push lowers score by
+  only −0.5 SE. Per update: +0.0043 return for game, −0.0003 ± 0.0006 for
+  free, so the free credit's effect lies between −33% and +19% of the game
+  credit's gain (95%).
+- **It moves the policy 4× more per update than at the end** (16 updates
+  for KL 0.05 against 65), yet changes score less. The free hits went from
+  about neutral mid-training to clearly harmful by the end.
+- So the hold's one-step gain is about 0 at 650k (anywhere from −19% to
+  +33% of the game credit's) and about +20% at the end.
 
 **Decision rule.** `tele_L2_gated` runs when A5 holds, the free direction's
 effect on score $\le0$ with its 95% interval clear of positive values, at
 both checkpoints. M-G could not test it; the nudge test does. Met at
-`tele_L2` final (2026-12-08); `tele_L2_650k` not tested yet.
+`tele_L2` final (2026-12-08); **not met at `tele_L2_650k`** (2026-12-09):
+undecided, the interval reaches +0.027. The queue was set to stop only on
+a clear failure, at the user's instruction to train after this test, so it
+went on to train.
 A2 holds for level 2. A3 holds for half the common types (§6.2), which the
 user accepts or rejects before the run. $a_{\rm rest}$ for today's codes is
 reported but does not gate the run: the run exists to change it.
