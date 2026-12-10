@@ -44,6 +44,7 @@ import ninjax as nj
 import numpy as np
 
 from . import agent as agentlib
+from . import craftax_known
 from . import goalcodes
 
 f32 = jnp.float32
@@ -52,6 +53,18 @@ sg = agentlib.sg
 concat = agentlib.concat
 prefix = agentlib.prefix
 PHASES = 16     # buckets of a goal's hold that the actor and critic see
+
+
+def known_progress(now, start, goal):
+  """Known goals (craftax_known): (..., 16) quantities now and when the goal
+  was set, (...) goals -> (progress, reached). A goal is reached when its own
+  quantity has risen by one unit; progress is that rise clipped to [0, 1].
+  Real play feeds whole-unit observed values; dreams feed the head's
+  predictions, so reached means a predicted rise of at least half a unit.
+  """
+  rise = jnp.take_along_axis(
+      f32(now) - f32(start), goal[..., None].astype(i32), -1)[..., 0]
+  return jnp.clip(rise, 0.0, 1.0), rise >= 0.5
 
 
 class SlowLevel(nj.Module):
@@ -96,6 +109,9 @@ class Telescoper(agentlib.Agent):
     super().__init__(obs_space, act_space, config)
     self.scales.update({
         k: float(config.loss_scales[k]) for k in ('tmem', 'tvq', 'tmgr')})
+    if self._known:
+      assert 'known' in obs_space, 'known goals need env.craftax.known_obs True'
+      self.scales['tknown'] = float(config.loss_scales['tknown'])
 
   # --- construction --------------------------------------------------------
 
@@ -148,6 +164,14 @@ class Telescoper(agentlib.Agent):
     # more achievements than the running rate move the codes. Gate 2: no goal
     # counts as reached before min_hold ticks of what it is measured on
     # (level 2: steps; level k: RSSM_(k-1)'s ticks), in real play and dreams.
+    # Known goals (docs/design-known-goals.md): level 2 picks one of 16 goals
+    # with plain-word meanings (craftax_known) instead of a learned code, to
+    # test the manager on a menu whose options are known to differ.
+    assert str(tc.goals) in ('learned', 'known'), tc.goals
+    self._known = str(tc.goals) == 'known'
+    if self._known:
+      assert self._L == 2, 'known goals replace level 2 codes: levels 2 only'
+      assert self._codes == craftax_known.N, (self._codes, craftax_known.N)
     self._code_gate = str(tc.code_gate)
     assert self._code_gate in ('none', 'rate'), tc.code_gate
     self._hold = {k: int(tc.min_hold) * lowper(k) for k in self._levels}
@@ -180,11 +204,12 @@ class Telescoper(agentlib.Agent):
                 **{f'b{h}': vec(bdim) for h in self._back}}
       self.shead[i] = embodied.jax.MLPHead(
           spaces, {k: 'mse' for k in spaces}, **c.memhead, name=f'shead{i}')
-      self.gnet[i] = goalcodes.GoalNet(
-          self._lowdim(i), dim=int(tc.code_dim), name=f'gnet{i}')
-      self.gbook[i] = goalcodes.GoalBook(
-          codes=self._codes, dim=int(tc.code_dim),
-          decay=float(tc.code_decay), name=f'gbook{i}')
+      if not self._known_at(i):
+        self.gnet[i] = goalcodes.GoalNet(
+            self._lowdim(i), dim=int(tc.code_dim), name=f'gnet{i}')
+        self.gbook[i] = goalcodes.GoalBook(
+            codes=self._codes, dim=int(tc.code_dim),
+            decay=float(tc.code_decay), name=f'gbook{i}')
       self.mgr[i] = embodied.jax.MLPHead(
           elements.Space(np.int32, (), 0, self._codes), 'categorical',
           **c.policy, name=f'mgr{i}')
@@ -195,6 +220,12 @@ class Telescoper(agentlib.Agent):
     # Built only with the gate, so ungated checkpoints keep their layout.
     if self._code_gate == 'rate':
       self.arate = goalcodes.AchievementRate(name='arate')
+    if self._known:
+      # Known goals in dreams: the 16 quantities predicted from RSSM1's
+      # (stop-gradient) state, trained on the observed ones, like the v1
+      # manager's goal-progress head.
+      self.khead = embodied.jax.MLPHead(
+          vec(craftax_known.N), **c.gphihead, name='khead')
 
     scalar = elements.Space(np.float32, ())
     vkw = dict(c.value)
@@ -211,11 +242,21 @@ class Telescoper(agentlib.Agent):
     self.modules.remove(self.val)
     mods = [self.tval]
     for i in self._levels:
-      mods += [self.slow[i], self.shead[i], self.gnet[i], self.mgr[i]]
+      mods += [self.slow[i], self.shead[i], self.mgr[i]]
+      if i in self.gnet:
+        mods.append(self.gnet[i])
+    if self._known:
+      mods.append(self.khead)
     return mods
 
+  def _known_at(self, i):
+    return self._known and i == 2
+
   def _lowdim(self, i):
-    """Width of what goal i is measured on: RSSM_(i-1)'s state."""
+    """Width of what goal i is measured on: RSSM_(i-1)'s state, or the 16
+    known quantities."""
+    if self._known_at(i):
+      return craftax_known.N
     return self._feat1_dim if i == 2 else self._D
 
   @property
@@ -365,6 +406,8 @@ class Telescoper(agentlib.Agent):
     return closed[i - 1]
 
   def _progress(self, i, low, gstart, goal):
+    if self._known_at(i):
+      return known_progress(low, gstart, goal)
     return goalcodes.progress(
         self.gnet[i], self.gbook[i], f32(low) - f32(gstart), goal,
         self._code_reach)
@@ -414,7 +457,9 @@ class Telescoper(agentlib.Agent):
     goals, phases, upper = {}, {}, None
     seen = {}
     for i in reversed(self._levels):      # top-down: the cascade
-      low = self._low(i, feat1, sc)
+      # Known goals are judged on the observed quantities in real play.
+      low = (f32(obs['known']) if self._known_at(i)
+             else self._low(i, feat1, sc))
       prog, hit = self._progress(i, low, tc[f'gstart{i}'], tc[f'goal{i}'])
       hit = hit & (tc[f'gphase{i}'] > 0) & self._moved(i, closed)
       if self._hold[i]:   # gphase here is the steps since the goal was set
@@ -606,6 +651,8 @@ class Telescoper(agentlib.Agent):
     tvq = jnp.zeros((B, T), f32)
     rbar = self.arate.read() if self._code_gate == 'rate' else None
     for k in self._levels:
+      if self._known_at(k):
+        continue                          # no codes to learn at this level
       low = feat1 if k == 2 else sg(deters[k - 1])
       w = min(self._window[k], T - 1)     # report batches are shorter
       delta = (low[:, w:] - low[:, :-w]).reshape((-1, low.shape[-1]))
@@ -627,6 +674,15 @@ class Telescoper(agentlib.Agent):
       if training:
         self.arate.update(obs['reward'])
     losses['tvq'] = tvq
+
+    kpred = None
+    if self._known:
+      # The known quantities from RSSM1's state: the dreams' reach test.
+      kdist = self.khead(nn.cast(feat1), 2)
+      ktrue = f32(obs['known'])
+      losses['tknown'] = kdist.loss(ktrue)
+      kpred = sg(f32(kdist.pred()))
+      metrics['tele/known_abserr'] = jnp.abs(kpred - ktrue).mean()
 
     shapes = {k: v.shape for k, v in losses.items()}
     assert all(x == (B, T) for x in shapes.values()), ((B, T), shapes)
@@ -650,13 +706,19 @@ class Telescoper(agentlib.Agent):
       # and critic see the bucket they saw. (Goal 2's 16-step hold always fits
       # in the chunk before the dream starts; goals 4 and 5 often do not.)
       src, _ = agentlib.goal_start(tpos, obs[f'gphase{i}'][:, -K:])
-      low = feat1 if i == 2 else sg(deters[i - 1])
+      if self._known_at(i):
+        # Dreams judge known goals on the head's predictions throughout, so
+        # the start is the prediction too, not the observed value.
+        low = kpred
+      else:
+        low = feat1 if i == 2 else sg(deters[i - 1])
       gstart0[i] = jnp.take_along_axis(low, src[..., None], 1).reshape(
           (N, -1))
       goal0[i] = flat(obs[f'goal{i}'])
       phase0[i] = flat(obs[f'gphase{i}'])
-      gprog0[i] = sg(self._progress(
-          i, self._low(i, feat1_0, sstart), gstart0[i], goal0[i])[0])
+      now0 = (flat(kpred) if self._known_at(i)
+              else self._low(i, feat1_0, sstart))
+      gprog0[i] = sg(self._progress(i, now0, gstart0[i], goal0[i])[0])
 
     def act1(dc, goal2, phase2):
       ft = self.feat2tensor(dc)
@@ -677,7 +739,10 @@ class Telescoper(agentlib.Agent):
       new = {**carry, **dc, **sc}
       grew, hits, upper = {}, {}, None
       for i in reversed(self._levels):
-        low = self._low(i, f1, sc)
+        if self._known_at(i):
+          low = f32(sg(self.khead(nn.cast(f1), 1).pred()))
+        else:
+          low = self._low(i, f1, sc)
         prog, hit = self._progress(
             i, low, carry[f'gstart{i}'], carry[f'goal{i}'])
         hit = hit & self._moved(i, closed)

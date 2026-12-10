@@ -24,6 +24,8 @@ encoder and decoder by agent.py:
   - ``valid_obs``: ``obs['valid']``, the rule mask's flags (craftax_valid).
   - ``goals_obs``: ``obs['goalphi'|'goalreach']`` for the named goals
     (craftax_goals).
+  - ``known_obs``: ``obs['known']``, the 16 quantities behind the known-goal
+    manager experiment (craftax_known).
   - ``survival``: potential-based reward shaping (craftax_potential).
 
 dreamerv3's embodied.jax installs a global ``jax_transfer_guard='disallow'`` to
@@ -52,6 +54,7 @@ class Craftax(embodied.Env):
   def __init__(self, task='symbolic', size=None, seed=0, logs=False,
                mapmodel=False, seen_decay=0.99, map_privileged=False,
                valid_obs=False, goals_obs=False, goals_survival=False,
+               known_obs=False,
                survival='none', phi_scale=4.0, phi_gamma=0.997,
                surv_w0=0.75, surv_kappa=1.0, surv_ach_ref=10.0):
     assert task in ('symbolic',), task  # pixels: add 'Craftax-Pixels-v1' below
@@ -93,6 +96,14 @@ class Craftax(embodied.Env):
       self._goals_survival = bool(goals_survival)
       self._n_goals = len(craftax_goals.names(self._goals_survival))
       self._goalreach = np.zeros(self._n_goals, bool)
+    # Known-goal experiment: obs['known'], the quantity behind each of the 16
+    # known goals, read from the observation vector alone (craftax_known). A
+    # target for the agent's head and the real-play reach test, never an
+    # encoder input.
+    self._known_obs = bool(known_obs)
+    if self._known_obs:
+      from dreamerv3 import craftax_known
+      self._K = craftax_known
     if self._mapmodel:
       from dreamerv3 import craftax_map
       self._M = craftax_map
@@ -199,6 +210,8 @@ class Craftax(embodied.Env):
           np.float32, (self._n_goals,), 0.0, 1.0)
       spaces['goalreach'] = elements.Space(
           np.float32, (self._n_goals,), 0.0, 1.0)
+    if self._known_obs:
+      spaces['known'] = elements.Space(np.float32, (self._K.N,))
     if self._logs:
       spaces['log/reward'] = elements.Space(np.float32)
       spaces['log/achievements'] = elements.Space(np.int32)
@@ -322,6 +335,8 @@ class Craftax(embodied.Env):
       obs['valid'] = self._V.valid_actions(vector).astype(np.float32)
     if self._goals_obs:
       obs.update(self._goal_obs(vector, is_first))
+    if self._known_obs:
+      obs['known'] = self._K.features(vector)
     if self._logs:
       obs['log/reward'] = np.float32(reward)
       with self._jax.transfer_guard('allow'):
@@ -402,6 +417,8 @@ class Craftax(embodied.Env):
       result['valid'] = self._V.valid_actions(obs).astype(np.float32)
     if self._goals_obs:
       result.update(self._goal_obs(obs, is_first=True))
+    if self._known_obs:
+      result['known'] = self._K.features(obs)
     if self._logs:
       result['log/reward'] = np.float32(0.0)
       result['log/achievements'] = ach_sum

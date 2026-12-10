@@ -60,9 +60,11 @@ class Agent(embodied.jax.Agent):
     # 'valid' (the rule mask's flags) is the label for the feasibility head,
     # likewise. 'goalphi' (two-level agent) is the goal-progress head's
     # target; 'goalreach' is read by the manager alone, never the encoder.
+    # 'known' (the Telescoper's known-goal experiment) is the known-goal
+    # head's target and the real-play reach test's input, likewise.
     exclude = ('is_first', 'is_last', 'is_terminal', 'reward', 'ach',
                'map12', 'mappos', 'mapseen', 'mapknown', 'goalphi',
-               'goalreach', 'valid')
+               'goalreach', 'valid', 'known')
     enc_space = {k: v for k, v in obs_space.items() if k not in exclude}
     dec_space = {k: v for k, v in obs_space.items() if k not in exclude}
     self.enc = {
