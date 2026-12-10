@@ -12,6 +12,38 @@ Craftax adapter, the scoring tools, the general fixes) are in `main`'s
 ## [Unreleased]
 
 ### Added
+- `tools/manager_offline.py`, the small known-goal experiment (CPU, no
+  agent training; docs/design-known-goals.md §7, 2026-12-10). Part 1: in
+  real play, picking one code over another moves wood, saplings or a table
+  by 2–3 points and drinking or eating by under 1, worth about the critic's
+  0.004 spreads. Part 2: the manager's own learning rule on 16 known
+  options in a bandit built from real returns takes 45–78% of the available
+  gain when the worker obeys, and piles onto impossible options (70%) when
+  picks change nothing. Verdict: the manager can choose; the worker barely
+  acts on its picks. The full known-goal GPU run was cancelled.
+- The known-goal manager experiment, `docs/design-known-goals.md`
+  (2026-12-10), a diagnostic of whether the Telescoper's manager can choose
+  when its options are known to differ. `--agent.tele.goals known` swaps
+  level 2's learned codes for 16 goals with plain-word meanings
+  (`dreamerv3/craftax_known.py`: chop wood, drink water, eat, sleep, make a
+  wood pickaxe, ...), each a rise of one unit in a quantity read off the
+  observation; `--env.craftax.known_obs True` emits those quantities as
+  `obs['known']`, which a head (`khead`, loss `tknown`) learns to predict for
+  the dreams. Game knowledge, so not a contender. `tools/known_rates.py`
+  (how often each goal happens in a run's play: 7 of 16 at 1–25% within 16
+  steps in `tele_L2_gated`, the tool goals about 0), `tools/known_effects.py`
+  (how much reaching each goal changes the return still to come in a life,
+  in the unit of the manager's values: 0.03–0.21 spreads on `tele_L2_gated`,
+  8–50× its value spread, so a flat spread there is not just a faint
+  signal), `tools/known_readout.py` (picks per goal in words, reach,
+  need-tracking for drink/eat/sleep, picks on unreachable goals, and what
+  the picks led to next to the manager's own value spread), tests in
+  `dreamerv3/test_known_goals.py`, and the queue `tools/box/run_known.sh`
+  (`tele_L2_known`, after `tele_L3_gated`).
+- Readout of `tele_L2_gated` against `tele_L2` (design-gated-goals.md §3):
+  no score effect (5.85 vs 5.65), the hold removed every one-step hit, but
+  the codes predict outcomes no better (0.10 bits), the manager's value
+  spread stays flat (0.004) and the worker follows its goal 3× less.
 - The two gates of `docs/design-gated-goals.md` in the Telescoper
   (2026-12-09). `--agent.tele.code_gate rate`: only clips with more
   achievements than the agent's running rate move the goal codes (commitment,

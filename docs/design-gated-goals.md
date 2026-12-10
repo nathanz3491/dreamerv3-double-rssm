@@ -131,6 +131,57 @@ gates are meant to change, read with `tools/mgr_readout.py`,
 - the manager's spread of Q across codes: today 0.005;
 - whether any code leads to eating or drinking: today none does.
 
+**Result, `tele_L2_gated` (2026-12-10; 60 worlds, mean ± SE over worlds).**
+
+| | ungated | gated | gap |
+|---|---|---|---|
+| final (1.1M) | `tele_L2` 5.65 ± 0.15 | `tele_L2_gated` 5.85 ± 0.13 | +0.20 (+1.0 SE) |
+| 650k | `tele_L2_650k` 5.42 ± 0.12 | `tele_L2_gated_650k` 5.53 ± 0.13 | +0.11 (+0.6 SE) |
+| plain agent, final | `tele_L1` 6.15 ± 0.17 | | gated −0.30 |
+
+No score effect: +0.20 is one SE of world noise alone, and between single
+runs a gap under about 0.8 on 60 worlds is not evidence. The gated agent
+also does not reach the plain agent. The readouts above (codes, Q spread,
+eat/drink) say whether the gates changed the hierarchy without it showing
+in score, or did not change it.
+
+**Readout, last quarter (825k–1.1M), `tools/mgr_readout.py` and
+`tools/code_words.py`, 2026-12-10.**
+
+| | `tele_L2` | `tele_L2_gated` |
+|---|---|---|
+| level-2 hits within 1 step | 51% | 0 (hold verified) |
+| goals reached / timed out at 16 steps | 40% / 56% | 24% / 71% |
+| mean steps to a hit | 3.4 | 5.6 |
+| MI(code; outcome), bits (null) | 0.102 (0.005) | 0.097 (0.006) |
+| MI(code; action) per step | 0.108 | 0.034 |
+| MI(code; state) | 0.375 | 0.258 |
+| manager Q spread across codes | 0.0054 | 0.0039 |
+| picks on the top 3 codes | 56% | 81% |
+| code perplexity (of 16) | 13.5 | 14.2 |
+| achievements per 100 steps: all / hit-ended | 1.89 / 1.50 | 2.01 / 2.22 |
+
+- **Gate 2 did its job:** no free hits. The old idle code (code 9: 96% hit
+  in 1.8 steps, spamming an action that does nothing) is gone.
+- **Gate 1 did not make the codes more telling.** MI with the next
+  achievement is unchanged (0.10 bits). There are a few more codes that
+  come with wood, saplings and water (codes 14, 7, 3, 15, 0: wood
+  +0.1–0.24 over the goal, 2–3 achievements per 100 steps), but together
+  they get about 11% of picks.
+- **The manager still cannot tell codes apart** (Q spread 0.004) and puts
+  81% of its picks on three context codes: night and sleep (12), low food
+  at night (5), full vitals by day (1).
+- **The worker now mostly ignores the goal.** Its actions depend on the code
+  3× less than before (MI 0.108 → 0.034); goals are reached less often and
+  mostly time out. With the loophole closed, the goal layer lost most of
+  its grip on behaviour, and the agent moved toward the plain one in score.
+- **No code leads to eating.** Drinking shows up at similar rates in both
+  runs.
+
+So the bottleneck is upstream of the codes: the manager has no value
+signal that separates them, so achievement codes go unpicked, and the
+worker cannot reach them in 16 steps when they are picked (hit 8–27%).
+
 **`tele_L3_gated`** (the user's addition, 2026-12-09): `tele_L3`'s flags
 plus both gates, after `tele_L2_gated`; about 17–18 h (`tele_L3` took 17.5
 h). Compared with `tele_L3` (5.27). Gate 1 has enough clips at level 3

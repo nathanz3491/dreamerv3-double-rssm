@@ -283,6 +283,11 @@ What they say:
   (numpy) checks on a run's replay that no goal was reached before the hold.
   The box queue that trains `tele_L2_gated` and `tele_L3_gated` is
   `tools/box/run_gated.sh`.
+- The known-goal manager diagnostic ([`docs/design-known-goals.md`](docs/design-known-goals.md)):
+  `--agent.tele.goals known --env.craftax.known_obs True` (levels 2 only);
+  the 16 goals and their plain words are in `dreamerv3/craftax_known.py`.
+  Test: `python -m pytest dreamerv3/test_known_goals.py`. Read a run with
+  `tools/known_readout.py RUN` (numpy); queue: `tools/box/run_known.sh`.
 
 History up to the split: `CHANGELOG.md` at tag `archive/full-2026-11-08`;
 this branch's changes: [`CHANGELOG.md`](CHANGELOG.md).
