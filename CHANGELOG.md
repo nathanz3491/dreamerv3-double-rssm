@@ -10,6 +10,18 @@ its own changelog on its own branch.
 
 ## [Unreleased]
 
+### Added
+- Baseline search (`docs/baseline-search.md`, 2026-12-12): tunes the plain
+  agent around `tele_L1` (`size25m`, batch 8 × 128, 72-step dreams from the
+  last 32 steps; 6.15 ± 0.17 on 60 worlds against 4.77 for stock
+  `abl_plain`) to set `main`'s baseline. Stage 1 puts one knob back to stock
+  per arm (dream length, batch shape, size) next to a second seed of
+  `tele_L1` on `main`'s code; stage 2 pushes what mattered; stage 3 adds
+  seeds to the winner. The decision rule (60 worlds, a 0.8 margin, the
+  last-100k training average) is written down before any run. Queue:
+  `tools/box/run_base.sh` (GPU smoke and resume check, CUDA-graph fallback,
+  crash resume, 60-world scoring and 650k reads; events for `telemon`).
+
 ### Changed
 - Family index: `next_nomask` scored (5.63 ± 0.27; 5.82 ± 0.17 on 60 worlds);
   `family/market` is built and its runs are training.
