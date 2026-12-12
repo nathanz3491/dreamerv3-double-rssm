@@ -27,17 +27,16 @@ import sys
 import time
 
 HOST = os.environ.get('TELEMON_HOST', 'SummerSchool')
-# What the queue trains, in order: from 2026-12-09 ~/run_gated.sh, the gated-goals design
-# (docs/design-gated-goals.md), then from 2026-12-10 ~/run_known.sh, the known-goal manager
-# diagnostic (docs/design-known-goals.md). The ungated depth queue before them was tele_L3,
-# tele_L1, tele_L4, tele_L2.
-QUEUE_RUNS = ['tele_L2_gated', 'tele_L3_gated', 'tele_L2_known']
+# What the queue trains, in order: from 2026-12-12 ~/run_base.sh stage 1, the baseline search
+# on `main` (docs/baseline-search.md on branch baseline/tele-l1-search). Before it: the gated
+# queue (tele_L2_gated, tele_L3_gated) and the depth queue (tele_L3, tele_L1, tele_L4, tele_L2).
+QUEUE_RUNS = ['base_ref_s1', 'base_d15', 'base_b16', 'base_50m']
 # ~/tele_650k.sh copies these runs' first checkpoint past 650k steps to <run>_650k and scores it
-# while they train on (not the known-goal diagnostic).
+# while they train on.
 READ_SUFFIX = '_650k'
-READ_RUNS = [r + READ_SUFFIX for r in QUEUE_RUNS if r != 'tele_L2_known']
-# The gated runs are compared with the same depths ungated and the plain agent (design §3).
-DEFAULT_REFS = ['tele_L2', 'tele_L3', 'tele_L1']
+READ_RUNS = [r + READ_SUFFIX for r in QUEUE_RUNS]
+# Every arm is tele_L1 with one change; abl_plain is the stock plain agent.
+DEFAULT_REFS = ['tele_L1', 'abl_plain']
 DEFAULT_BIN = 50_000
 TAIL_STEPS = 100_000
 RATE_WINDOW = 30 * 60

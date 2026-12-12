@@ -237,11 +237,11 @@ class LocalFormatting(unittest.TestCase):
         self.assertIn('tele_L3  not started', text)
 
     def test_scores_name_the_650k_reads(self):
-        self.assertEqual(telemon.READ_RUNS, ['tele_L2_gated_650k', 'tele_L3_gated_650k'])
-        d = dict(runs={'tele_L2_gated_650k': dict(dir=False), 'tele_L2_gated': dict(dir=False)})
-        text = telemon.render_scores(d, ['tele_L2_gated', 'tele_L2_gated_650k'])
-        self.assertIn('tele_L2_gated: not started', text)
-        self.assertIn('tele_L2_gated_650k: copied when tele_L2_gated passes 650k', text)
+        self.assertEqual(telemon.READ_RUNS, [r + '_650k' for r in telemon.QUEUE_RUNS])
+        d = dict(runs={'base_d15_650k': dict(dir=False), 'base_d15': dict(dir=False)})
+        text = telemon.render_scores(d, ['base_d15', 'base_d15_650k'])
+        self.assertIn('base_d15: not started', text)
+        self.assertIn('base_d15_650k: copied when base_d15 passes 650k', text)
 
     def test_score_rows_combines_halves(self):
         h0 = dict(ach=[4, 6], planned=2, life=250.0, seeds=[0, 1], done=True, mtime=500.0, src='x')
@@ -273,7 +273,7 @@ class LocalFormatting(unittest.TestCase):
                     host=dict(mem_total_kb=4 * 1048576, mem_avail_kb=2 * 1048576, mem_free_kb=1048576,
                               disk_path='/x', disk_total=2 ** 40, disk_free=2 ** 39))
         text = telemon.render_status(base)
-        self.assertIn('tele_L2_gated  not started', text)
+        self.assertIn('base_ref_s1  not started', text)
         self.assertIn('none', text)
         info = dict(run='tele_L3', dir=True, metrics=True, step=110000, mtime=now - 30, target=1100000)
         run = dict(base, procs=[dict(pid=7, user='u', age=3600, logdir='/l/tele_L3', run='tele_L3', info=info)],
